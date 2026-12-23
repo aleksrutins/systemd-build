@@ -55,7 +55,6 @@ lacks() { if grep -qxF -- "$1" <<<"$log"; then bad "unexpected: $1"; else echo "
 
 id git >/dev/null 2>&1 || useradd --system --home-dir "$root" --shell /bin/bash git
 install -d -o git -g git "$root" "$root/work"
-git config --system --add safe.directory '*'
 as_git git config --global init.defaultBranch main
 as_git git config --global user.name e2e
 as_git git config --global user.email e2e@example.com

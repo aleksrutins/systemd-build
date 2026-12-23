@@ -23,6 +23,12 @@ test "names a clone's directory as git does" {
     assert clone_dir("/var/tmp/x/cid") == "cid"
 }
 
+test "tells local repositories from remote ones" {
+    assert local_path("/srv/git/app.git") == .Some("/srv/git/app.git")
+    assert local_path("file:///srv/git/app.git") == .Some("/srv/git/app.git")
+    for url in ["https://h/app.git", "git@h:app.git", "file://h/app.git"] { assert local_path(url) is .None }
+}
+
 test "reads the config" {
     provide { std.sys.MemFs } {
         std.sys.write_text("c.yml", "repos: https://h\ndocker_run_args: [-v, '/a:/a']\n")?

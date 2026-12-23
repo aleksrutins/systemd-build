@@ -65,7 +65,7 @@ To build it yourself, use [Blood](https://github.com/anomalyco/blood) 0.0.19 and
 BLOOD_CPU=generic blood build -o systemd-build
 ```
 
-Then set `repos` in `/etc/systemd-build.yml` to the URL or directory that holds your repositories. For a directory, let the build users read it with `git config --system --add safe.directory '/srv/git/*'` (Git 2.46+), or list each repository.
+Then set `repos` in `/etc/systemd-build.yml` to the URL or directory that holds your repositories. For a directory, the build users need permission to read it. Each build marks the repositories it clones from there as a Git `safe.directory` for itself, so that needs no setup.
 
 ### Git hook
 

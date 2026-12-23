@@ -83,6 +83,11 @@ priv fn say(msg: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("<5>$msg"
 
 priv fn repo_url(config: Config, spec: Spec) -> str { "${config.repos}/${spec.repo}.git" }
 
+/// The path `url` names on this machine; `.None` when it is remote.
+pub fn local_path(url: str) -> Option<str> {
+    if url.starts_with("file:///") { .Some(url[7..url.len()].clone()) } else if url.starts_with("/") { .Some(url.clone()) } else { .None }
+}
+
 // Child processes. Their output goes straight to ours, which is the journal.
 
 priv fn run(argv: [str], cwd: str, stdout: std.sys.Stream) -> str needs { std.sys.Process } fails { Failed } {
@@ -114,6 +119,28 @@ priv fn temp_dir() -> str needs { std.sys.Process } fails { Failed } {
     capture(["mktemp", "--directory", "/var/tmp/build.XXXXXXXX"], "")?
 }
 
+/// Lets Git read `url` if it is a local repository under `repos`, which another user owns. Git
+/// matches exact paths (`/*` needs 2.46), so each repository is listed. Older versions compare them as
+/// written, so they aren't resolved here. `env` goes before `git`.
+priv fn trust_local(config: Config, url: str, env: [str]) needs { std.sys.Process } fails { Failed } {
+    let .Some(repos) = local_path(config.repos) else { return }
+    let .Some(path) = local_path(url) else { return }
+    // Without following links, so `..` can't lead outside but a linked repository still counts.
+    let root = capture(["realpath", "-ms", "--", repos], "")?
+    if !capture(["realpath", "-ms", "--", path.clone()], "")?.starts_with("$root/") { return }
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let paths: Vec<str> = [path.clone()]
+    // Git also finds `app.git` when asked for `app`.
+    if !path.ends_with(".git") { paths.push("$path.git") }
+    for p in paths {
+        let argv: Vec<str> = []
+        for e in env { argv.push(e.clone()) }
+        for a in ["git", "config", "--global", "--add", "safe.directory"] { argv.push(a.clone()) }
+        argv.push(p.clone())
+        exec(argv, "")?
+    }
+}
+
 /// The build file at `rev` of the repository in `dir`; `.None` when that commit has none.
 priv fn load_job(dir: str, rev: str) -> Option<Job> needs { std.sys.Process } fails { Failed } {
     let found = capture(["git", "ls-tree", "--name-only", rev.clone(), "build.yml", "build.json"], dir)?.lines()
@@ -134,8 +161,18 @@ priv fn start_unit(job: Job, spec: Spec, wait: bool) needs { std.sys.Process, st
 pub fn submit(config: Config, spec: Spec, wait: bool) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
     let dir = temp_dir()?
     defer remove(dir)
-    exec(["git", "clone", "--quiet", "--bare", "--depth=1", "--branch", spec.git_ref.clone(), repo_url(config, spec), dir.clone()], "")?
-    let .Some(job) = load_job(dir, "HEAD")? else { fail Failed { msg: "${spec.repo}:${spec.git_ref} has no build.yml" } }
+    let url = repo_url(config, spec)
+    let clone = std.path.join(dir, "repo")
+    let argv: Vec<str> = []
+    if local_path(url) is .Some(_) {
+        // This runs as a real user: keep the exception out of their own Git configuration.
+        argv.push("env")
+        argv.push("GIT_CONFIG_GLOBAL=$dir/gitconfig")
+        trust_local(config, url, argv)?
+    }
+    for a in ["git", "clone", "--quiet", "--bare", "--depth=1", "--branch", spec.git_ref.clone(), url.clone(), clone.clone()] { argv.push(a.clone()) }
+    exec(argv, "")?
+    let .Some(job) = load_job(clone, "HEAD")? else { fail Failed { msg: "${spec.repo}:${spec.git_ref} has no build.yml" } }
     start_unit(job, spec, wait)?
 }
 
@@ -170,6 +207,8 @@ priv fn build_id(n: u64) -> str needs { std.sys.Env } { "${std.sys.Env.var("INVO
 /// a start request for a unit that is already running, so nothing else would build that push.
 pub fn build(config: Config, spec: Spec, runner: Runner) needs { std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Failed } {
     let url = repo_url(config, spec)
+    // The unit's HOME is private to the build, so this is gone when it ends.
+    trust_local(config, url, [])?
     let n: u64 = 0
     loop {
         say("==> cloning ${spec.repo}:${spec.git_ref}")
@@ -208,6 +247,7 @@ priv fn build_checkout(config: Config, spec: Spec, runner: Runner, id: str, firs
         // The repository being built is already here, at the right commit.
         if clone_dir(source) != clone_dir(repo_dir) {
             say("==> source $source")
+            trust_local(config, source, [])?
             exec(["git", "clone", "--recurse-submodules", "-j8", source.clone()], work)?
         }
     }
