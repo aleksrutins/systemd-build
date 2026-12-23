@@ -21,6 +21,8 @@ steps:
     commands:
       - npm ci
       - npm run build
+artifacts:                # optional, files to keep if the build succeeds
+  - app/dist/app.tar.gz
 ```
 
 `image` can also be built first:
@@ -36,6 +38,8 @@ image:
 The repository being built is always checked out at the pushed branch, in a directory named after it. Listing it in `sources` is allowed but not needed. Each command runs in its own shell. Unknown keys are errors.
 
 With an image, all steps share one container and run as root in it. The workspace is copied in, not mounted, so nothing reaches the host unless you add a volume (see `docker_run_args`).
+
+`artifacts` are paths relative to the workspace, each to one file; `tar` a directory first. There are no patterns. A missing file fails the build, unless a step was skipped for its branch. They go to `/var/lib/systemd-build/artifacts`, where the last 10 builds of each branch keep theirs.
 
 ## Install
 
@@ -72,6 +76,32 @@ ReadWritePaths=/var/www
 
 For jobs with an image, set `docker_run_args: ["--volume=/var/www:/var/www"]` in `/etc/systemd-build.yml`. That applies to every such job.
 
+### Web frontend
+
+A read-only site with every project, build, log and artifact. It has no login, so it listens only on a Unix socket that root can open:
+
+```sh
+sudo systemctl enable --now systemd-build-web.socket
+```
+
+To reach it through Cloudflare, add it to the tunnel's `config.yml` and give its hostname an Access application. **Create the Access application first**: without one, the hostname is public.
+
+```yaml
+ingress:
+  - hostname: builds.example.com
+    service: unix:/run/systemd-build-web.sock
+  - service: http_status:404
+```
+
+If `cloudflared` doesn't run as root, let its user open the socket with `systemctl edit systemd-build-web.socket`:
+
+```ini
+[Socket]
+SocketUser=cloudflared
+```
+
+A tunnel that runs in a container needs the socket mounted into it.
+
 ## Use
 
 ```sh
@@ -88,7 +118,9 @@ sudo systemctl stop build@app:main        # cancel
 
 - **Pushes during a build:** a branch has one build at a time. If it moves meanwhile, the newest commit is built next and any in between are skipped. A push in the instant between that last check and the unit exiting can be missed; `submit` it.
 - **Limits:** builds time out after an hour (`TimeoutStartSec=`). `MemoryMax=` and similar settings in a drop-in cover `build@`, but not containers, which Docker runs outside the unit. Use `docker_run_args` for those.
-- **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. Only build code you trust.
+- **History:** the web frontend reads builds from the journal, so it goes back as far as the journal does (`SystemMaxUse=` in `journald.conf`). Builds from before it was installed are not shown.
+- **Secrets:** everyone who can open the web frontend sees what builds print, including the commands themselves.
+- **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. They can also change each other's artifacts, and any build can misreport its own result in the web frontend. Only build code you trust.
 
 ## Tests
 

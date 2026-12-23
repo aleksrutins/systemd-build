@@ -1,0 +1,49 @@
+namespace systemd_build
+
+priv fn sample_log() -> Vec<LogLine> {
+    let out: Vec<LogLine> = []
+    let texts = ["==> step a", "one", "two", "Three", "four", "five <b>"]
+    for i in 0..texts.len() { out.push(LogLine { at: 0, phase: i / 4, notice: i == 0, text: texts[i].clone() }) }
+    out
+}
+
+priv fn kept(text: str, step: Option<u64>, near: bool) -> str {
+    let (rows, _) = keep(sample_log(), Filter { text: text.clone(), step, near })
+    let out = ""
+    for r in rows { out.push(if r { "x" } else { "." }) }
+    out
+}
+
+test "filters a log" {
+    assert kept("", .None, false) == "xxxxxx"
+    assert kept("THREE", .None, false) == "...x.."
+    assert kept("three", .None, true) == ".xxxxx"
+    assert kept("three", .Some(0), true) == ".xxx.."
+    assert kept("", .Some(1), false) == "....xx"
+    assert kept("nothing", .None, true) == "......"
+}
+
+test "parses requests" {
+    assert parse_request("GET /builds/x-0?q=a+b%26c&near=on HTTP/1.1\r\nHost: h") is .Some(r) && r.path == "/builds/x-0" && r.keep && param(r.query, "q") == "a b&c" && param(r.query, "near") == "on" && param(r.query, "step") == ""
+    assert parse_request("GET / HTTP/1.1\r\nConnection: close") is .Some(c) && !c.keep
+    assert parse_request("POST / HTTP/1.1\r\nContent-Length: 5") is .Some(p) && !p.keep
+    assert parse_request("nonsense") is .None
+    assert parse_request("GET http://h/ HTTP/1.1") is .None
+}
+
+test "escapes everything a build can name" {
+    let entries: Vec<Entry> = []
+    for text in ["==> cloning x", "==> commit <i>\"subject\"", "==> image <i>", "==> step <i>", "$$ <i>", "<i>output", "error: <i>"] {
+        entries.push(Entry { at: 0, spec: "<i>/a&b:<i>", invocation: "i", unit: "build@<i>.service", boot: "b", notice: true, text: text.clone() })
+    }
+    let builds = builds_of(entries, "b")
+    let html = build_page(builds, builds[0], log_of(entries, builds[0]), [Artifact { name: "<i>", size: 1 }], Filter { text: "<i>", step: .None, near: false }, 0)
+    assert html.contains("&lt;i&gt;") && !html.contains("<i>") && !html.contains("\"subject\"")
+    let lists = "${home_page(builds, builds, [1])}${project_page(builds, "<i>/a&b", ["<i>", "b"], "", builds, [1], true)}"
+    assert lists.contains("/projects/%3Ci%3E/a%26b") && !lists.contains("<i>")
+}
+
+test "says sizes and durations in short" {
+    assert file_size(12) == "12 B" && file_size(1500) == "1.5 kB" && file_size(412_400) == "412 kB" && file_size(3_200_000) == "3.2 MB" && file_size(999_999) == "1.0 MB"
+    assert duration(48_000_000) == "48 s" && duration(72_000_000) == "1 min 12 s" && duration(120_000_000) == "2 min" && duration(3_720_000_000) == "1 h 2 min"
+}

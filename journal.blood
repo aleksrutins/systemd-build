@@ -1,0 +1,296 @@
+/// Reading builds back out of the journal. The runner logs its milestones at priority "notice"
+/// (see `say`), and those lines alone are enough to tell what was built and how it went.
+namespace systemd_build
+
+pub struct Entry {
+    /// Microseconds since 1970.
+    pub at: i64,
+    pub spec: str,
+    /// The unit's invocation: one start of the unit, which can hold several builds.
+    pub invocation: str,
+    pub unit: str,
+    pub boot: str,
+    /// Logged by systemd-build itself, not by a command in the build.
+    pub notice: bool,
+    pub text: str,
+}
+
+@derive(Copy, Eq)
+pub enum State { Running, Succeeded, Failed, Cancelled }
+
+@derive(Copy, Eq)
+pub enum PhaseState { Running, Done, Failed, Skipped, NotRun }
+
+/// A stretch of a build: the clone, the image, one step, or saving the artifacts.
+pub struct Phase {
+    pub name: str,
+    pub start: i64,
+    pub end: i64,
+    pub state: PhaseState,
+    pub is_step: bool,
+}
+
+pub struct Build {
+    /// `<invocation>-<n>`, as the runner names it.
+    pub id: str,
+    pub invocation: str,
+    pub spec: Spec,
+    pub unit: str,
+    pub boot: str,
+    pub image: str,
+    pub commit: str,
+    pub subject: str,
+    pub state: State,
+    pub start: i64,
+    pub end: i64,
+    pub phases: Vec<Phase>,
+    /// The phase that log lines belong to now; skipped steps never become it.
+    pub current: u64,
+    /// The last command started, and why the build failed.
+    pub command: str,
+    pub error: str,
+    pub artifacts: u64,
+}
+
+pub struct LogLine {
+    pub at: i64,
+    pub phase: u64,
+    pub notice: bool,
+    pub text: str,
+}
+
+// Parsing `journalctl --output=json`
+
+pub fn parse_entries(json: [u8]) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let docs = std.json.Cursor.new(json)
+    // A line that can't be read is left out; one bad entry shouldn't hide every build.
+    while (try docs.next_doc()) is .Ok(.Some(doc)) {
+        if (try parse_entry(doc)) is .Ok(.Some(entry)) { out.push(entry) }
+    }
+    out
+}
+
+priv fn parse_entry(doc: std.json.Cursor) -> Option<Entry> fails { std.json.Bad } {
+    let unit = text_field(doc, "_SYSTEMD_UNIT")?
+    // Anyone can log as "systemd-build", but only systemd sets fields that start with "_".
+    if !unit.starts_with("build@") && !unit.starts_with("build-docker@") { return .None }
+    .Some(Entry {
+        at: std.num.parse_i64(text_field(doc, "__REALTIME_TIMESTAMP")?) ?? 0,
+        spec: text_field(doc, "SYSTEMD_BUILD")?,
+        invocation: text_field(doc, "_SYSTEMD_INVOCATION_ID")?,
+        unit,
+        boot: text_field(doc, "_BOOT_ID")?,
+        notice: (std.num.parse_u64(text_field(doc, "PRIORITY")?) ?? 6) < 6,
+        text: plain(text_field(doc, "MESSAGE")?),
+    })
+}
+
+/// A field's text. journalctl writes a value with control characters as an array of bytes.
+priv fn text_field(doc: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    let .Some(value) = doc.opt_field(name)? else { return "" }
+    match value.kind()? {
+        .Str => value.as_str()?,
+        .Array => {
+            let bytes: Vec<u8> = []
+            let items = value
+            while items.next_elem()? is .Some(item) {
+                if !(item.kind()? is .Number) { break }
+                bytes.push((item.as_u64()? % 256).to_u8())
+            }
+            std.text.from_utf8_lossy(bytes)
+        },
+        _ => "",
+    }
+}
+
+/// Drops terminal colours and other control characters. After a carriage return only what a
+/// terminal would still show is kept, so a progress bar reads as its last state.
+pub fn plain(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        i += 1
+        if b == 27 {
+            if i < bytes.len() && bytes[i] == '[' {
+                i += 1
+                while i < bytes.len() && (bytes[i] < 64 || bytes[i] > 126) { i += 1 }
+                i += 1
+            } else if i < bytes.len() && bytes[i] == ']' {
+                while i < bytes.len() && bytes[i] != 7 && bytes[i] != 27 { i += 1 }
+                if i < bytes.len() && bytes[i] == 7 { i += 1 }
+            } else {
+                i += 1
+            }
+        } else if b == '\r' {
+            if i < bytes.len() { out.clear() }
+        } else if b >= 32 && b != 127 || b == '\t' || b == '\n' {
+            out.push(b)
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+// From entries to builds
+
+priv fn after(text: str, prefix: str) -> Option<str> {
+    if text.starts_with(prefix) { .Some(text[prefix.len()..text.len()].clone()) } else { .None }
+}
+
+priv fn before(text: str, suffix: str) -> Option<str> {
+    if text.ends_with(suffix) { .Some(text[0..text.len() - suffix.len()].clone()) } else { .None }
+}
+
+priv fn open_phase(mut b: Build, name: str, at: i64, is_step: bool) {
+    close_phase(mut b, at, .Done)
+    b.phases.push(Phase { name: name.clone(), start: at, end: at, state: .Running, is_step })
+    b.current = b.phases.len() - 1
+}
+
+priv fn close_phase(mut b: Build, at: i64, state: PhaseState) {
+    let i = b.current
+    if i < b.phases.len() && b.phases[i].state == .Running {
+        b.phases[i].end = at
+        b.phases[i].state = state
+    }
+}
+
+/// Applies one line to a build. Answers the phase the line belongs to.
+priv fn apply(mut b: Build, e: Entry) -> u64 {
+    b.end = e.at
+    if !e.notice { return b.current }
+    if after(e.text, "==> building ") is .Some(rest) {
+        let words = rest.split(" ")
+        b.commit = words[words.len() - 1].clone()
+    } else if after(e.text, "==> commit ") is .Some(subject) {
+        b.subject = subject
+    } else if after(e.text, "==> image ") is .Some(image) {
+        b.image = image
+        open_phase(mut b, "Image", e.at, false)
+    } else if after(e.text, "==> step ") is .Some(name) {
+        let skipped = if name.contains(" (skipped: only for ") { name.find(" (skipped: only for ") ?? 0 } else { 0 }
+        if skipped > 0 || name.ends_with(" (did not run)") {
+            let state = if skipped > 0 { PhaseState.Skipped } else { PhaseState.NotRun }
+            let short = if skipped > 0 { name[0..skipped].clone() } else { before(name, " (did not run)") ?? name.clone() }
+            b.phases.push(Phase { name: short, start: e.at, end: e.at, state, is_step: true })
+            return b.phases.len() - 1
+        }
+        open_phase(mut b, name, e.at, true)
+        b.command = ""
+    } else if e.text == "==> saving artifacts" {
+        open_phase(mut b, "Artifacts", e.at, false)
+        b.command = ""
+    } else if e.text.starts_with("==> artifact ") {
+        b.artifacts += 1
+    } else if after(e.text, "$$ ") is .Some(command) {
+        b.command = command
+    } else if e.text == "==> finished" {
+        close_phase(mut b, e.at, .Done)
+        b.state = .Succeeded
+    } else if after(e.text, "error: ") is .Some(error) {
+        close_phase(mut b, e.at, .Failed)
+        b.state = .Failed
+        b.error = error
+    } else if after(e.text, "==> ended: ") is .Some(result) {
+        // Stopping a unit can also make its last command fail, so this overrules "error:".
+        close_phase(mut b, e.at, .Failed)
+        b.state = if result == "signal" { State.Cancelled } else { State.Failed }
+        b.error = if result == "signal" { "The build was cancelled." } else if result == "timeout" { "The build ran longer than its time limit." } else { "systemd ended the build: $result." }
+    }
+    b.current
+}
+
+priv fn starts_build(e: Entry) -> bool { e.notice && e.text.starts_with("==> cloning ") }
+
+priv fn new_build(e: Entry, n: u64) -> Option<Build> {
+    let spec = try { parse_spec(e.spec)? } catch { Failed { .. } => return .None }
+    .Some(Build {
+        id: "${e.invocation}-$n", invocation: e.invocation.clone(), spec, unit: e.unit.clone(), boot: e.boot.clone(),
+        image: "", commit: "", subject: "", state: .Running, start: e.at, end: e.at,
+        phases: [Phase { name: "Clone", start: e.at, end: e.at, state: .Running, is_step: false }],
+        current: 0, command: "", error: "", artifacts: 0,
+    })
+}
+
+/// Every build in `entries`, newest first. `boot` is the current boot: a build from an earlier one
+/// that never ended was cut off with the machine.
+pub fn builds_of(entries: Vec<Entry>, boot: str) -> Vec<Build> {
+    let builds: Vec<Build> = []
+    // By unit, which runs one build at a time. The journal can lack the invocation of a line whose
+    // process ended before it was read.
+    let latest: Map<str, u64> = Map.new()
+    let counts: Map<str, u64> = Map.new()
+    for e in entries {
+        if starts_build(e) {
+            let n = counts.lookup(e.invocation) ?? 0
+            counts.insert(e.invocation.clone(), n + 1)
+            if new_build(e, n) is .Some(b) {
+                builds.push(b)
+                latest.insert(e.unit.clone(), builds.len() - 1)
+            }
+        } else if latest.lookup(e.unit) is .Some(i) {
+            let _ = apply(mut builds[i], e)
+        }
+    }
+    let out: Vec<Build> = []
+    for i in 0..builds.len() {
+        let b = builds[builds.len() - 1 - i].clone()
+        if b.state == .Running && b.boot != boot {
+            let end = b.end
+            close_phase(mut b, end, .Failed)
+            b.state = .Cancelled
+            b.error = "The machine stopped during this build."
+        }
+        out.push(b)
+    }
+    out
+}
+
+/// The lines of `b` out of its unit's `entries`, each with its phase.
+pub fn log_of(entries: Vec<Entry>, b: Build) -> Vec<LogLine> {
+    let out: Vec<LogLine> = []
+    // Follows the build from its start again, for the phase at each line.
+    let build: Vec<Build> = []
+    for e in entries {
+        if e.at < b.start || e.unit != b.unit { continue }
+        let phase: u64 = 0
+        if starts_build(e) {
+            if !build.is_empty() { break }
+            let .Some(new) = new_build(e, 0) else { break }
+            build.push(new)
+        } else {
+            if build.is_empty() { continue }
+            phase = apply(mut build[0], e)
+        }
+        out.push(LogLine { at: e.at, phase, notice: e.notice, text: e.text.clone() })
+    }
+    out
+}
+
+// Asking journalctl
+
+priv fn journal(filters: [str]) -> Vec<Entry> needs { std.sys.Process } fails { Failed } {
+    let cmd = std.sys.command("journalctl")
+    for a in ["--output=json", "--all", "--quiet", "--no-pager", "--output-fields=MESSAGE,PRIORITY,SYSTEMD_BUILD,_SYSTEMD_UNIT,_SYSTEMD_INVOCATION_ID,_BOOT_ID", "--identifier=systemd-build"] { std.sys.arg(mut cmd, a) }
+    for a in filters { std.sys.arg(mut cmd, a) }
+    let out = try { std.sys.run_bytes(cmd, 1_073_741_824)? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { msg: "can't read the journal: $kind" },
+    }
+    if !(out.status is .Code { code } && code == 0) && out.stdout.is_empty() && !out.stderr.is_empty() {
+        fail Failed { msg: "can't read the journal: ${std.text.from_utf8_lossy(out.stderr).trim()}" }
+    }
+    parse_entries(out.stdout)
+}
+
+pub fn all_builds() -> Vec<Build> needs { std.sys.Process, std.sys.Fs } fails { Failed } {
+    let boot = (std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "").trim().replace("-", "")
+    builds_of(journal(["--priority=notice"])?, boot)
+}
+
+pub fn build_log(b: Build) -> Vec<LogLine> needs { std.sys.Process } fails { Failed } {
+    let filters: Vec<str> = ["_SYSTEMD_UNIT=${b.unit}", "--since=@${b.start / 1_000_000}"]
+    if b.state != .Running { filters.push("--until=@${b.end / 1_000_000 + 2}") }
+    log_of(journal(filters)?, b)
+}

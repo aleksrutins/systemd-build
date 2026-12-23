@@ -23,11 +23,13 @@ pub struct Job {
     pub image: Option<Image>,
     pub sources: Vec<str>,
     pub steps: Vec<Step>,
+    /// Files to keep after a successful build, relative to the workspace.
+    pub artifacts: Vec<str>,
 }
 
 pub fn parse_job(text: str) -> Job fails { Failed } {
     let doc = parse_yaml(text)?
-    let root = root_map(doc, "build file", ["image", "sources", "steps"])?
+    let root = root_map(doc, "build file", ["image", "sources", "steps", "artifacts"])?
     let steps: Vec<Step> = []
     for id in items(doc, root, "steps")? {
         check_map(doc, id, "step", ["name", "dir", "shell", "branch", "commands"])?
@@ -40,7 +42,27 @@ pub fn parse_job(text: str) -> Job fails { Failed } {
             commands: strings(doc, id, "commands")?,
         })
     }
-    Job { image: parse_image(doc, root)?, sources: strings(doc, root, "sources")?, steps }
+    Job { image: parse_image(doc, root)?, sources: strings(doc, root, "sources")?, steps, artifacts: parse_artifacts(doc, root)? }
+}
+
+/// Artifacts are kept side by side under their own file names, so each name can appear only once.
+priv fn parse_artifacts(doc: yaml.Doc, root: yaml.NodeId) -> Vec<str> fails { Failed } {
+    let paths = strings(doc, root, "artifacts")?
+    let names: Vec<str> = []
+    for path in paths {
+        for part in path.split("/") {
+            if part.is_empty() || part == "." || part == ".." { fail Failed { msg: "artifact `$path` must be a plain path inside the workspace" } }
+        }
+        let name = file_name(path)
+        if names.contains(name) { fail Failed { msg: "two artifacts are named `$name`" } }
+        names.push(name)
+    }
+    paths
+}
+
+pub fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
 }
 
 priv fn parse_image(doc: yaml.Doc, root: yaml.NodeId) -> Option<Image> fails { Failed } {

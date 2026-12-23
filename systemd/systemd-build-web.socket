@@ -1,0 +1,14 @@
+# The read-only web frontend. It has no login of its own: whoever can open this socket can read
+# every build log and artifact. By default that is root, which cloudflared usually runs as.
+# For another user, set SocketUser= in a drop-in.
+[Unit]
+Description=systemd-build web frontend
+
+[Socket]
+ListenStream=/run/systemd-build-web.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=64
+
+[Install]
+WantedBy=sockets.target

@@ -10,9 +10,14 @@ CollectMode=inactive-or-failed
 [Service]
 Type=oneshot
 ExecStart=:/usr/local/bin/systemd-build run-docker %I
-# Runs however the build ended, including a timeout or `systemctl stop`.
+# These run however the build ended, including a timeout or `systemctl stop`.
 ExecStopPost=:/usr/local/bin/systemd-build cleanup %I
+ExecStopPost=:/usr/local/bin/systemd-build log-end
 SyslogIdentifier=systemd-build
+# The web frontend follows a build by its log, so none of it may be dropped.
+# Zero should turn the limit off, but systemd 255 then applies the default one.
+LogRateLimitIntervalSec=1s
+LogRateLimitBurst=10000000
 LogExtraFields=SYSTEMD_BUILD=%I
 TimeoutStartSec=1h
 
@@ -21,5 +26,6 @@ Group=systemd-build-users
 # Access to the Docker socket amounts to root. Only this unit has it, not build@.
 SupplementaryGroups=docker
 UMask=0002
+ReadWritePaths=/var/lib/systemd-build/artifacts
 WorkingDirectory=/var/tmp
 Environment=HOME=/var/tmp

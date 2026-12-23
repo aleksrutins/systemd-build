@@ -10,7 +10,13 @@ CollectMode=inactive-or-failed
 Type=oneshot
 # The ":" stops systemd expanding "$" in a branch name.
 ExecStart=:/usr/local/bin/systemd-build run-host %I
+# Says so in the log if systemd ended the build, as on a timeout or `systemctl stop`.
+ExecStopPost=:/usr/local/bin/systemd-build log-end
 SyslogIdentifier=systemd-build
+# The web frontend follows a build by its log, so none of it may be dropped.
+# Zero should turn the limit off, but systemd 255 then applies the default one.
+LogRateLimitIntervalSec=1s
+LogRateLimitBurst=10000000
 LogExtraFields=SYSTEMD_BUILD=%I
 TimeoutStartSec=1h
 
@@ -20,5 +26,6 @@ TimeoutStartSec=1h
 DynamicUser=yes
 Group=systemd-build-users
 UMask=0002
+ReadWritePaths=/var/lib/systemd-build/artifacts
 WorkingDirectory=/var/tmp
 Environment=HOME=/var/tmp
