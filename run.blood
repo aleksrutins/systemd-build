@@ -77,7 +77,8 @@ pub fn url_encode(text: str) -> str {
 }
 
 /// Logs a milestone. systemd reads the `<5>` prefix as the priority "notice"; what the build's own
-/// commands print is "info", so they can't be mistaken for each other.
+/// commands print is "info", so the two aren't confused by accident. A command can still print the
+/// prefix itself, and so misreport its own build, but no other: systemd records the unit.
 priv fn say(msg: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("<5>$msg") }
 
 priv fn repo_url(config: Config, spec: Spec) -> str { "${config.repos}/${spec.repo}.git" }
