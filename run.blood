@@ -49,6 +49,37 @@ pub fn load_config(path: str) -> Config needs { std.sys.Fs } fails { Failed } {
     Config { repos, docker_run_args: strings(doc, root, "docker_run_args")? }
 }
 
+/// Where artifacts are kept: `ARTIFACTS/<encoded repo:ref>/<build id>/<file>`.
+pub const ARTIFACTS: str = "/var/lib/systemd-build/artifacts"
+
+/// Builds of each branch that keep their artifacts.
+pub const KEEP: u64 = 10
+
+pub fn spec_dir(spec: Spec) -> str { std.path.join(ARTIFACTS, url_encode("${spec.repo}:${spec.git_ref}")) }
+
+/// Percent-encodes everything but unreserved characters, so the result is one path segment.
+pub fn url_encode(text: str) -> str {
+    let out = ""
+    let bytes = std.bytes.of_str(text)
+    for b in bytes {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~' {
+            out.push(std.text.from_utf8_lossy([b]))
+        } else {
+            let hex = "0123456789ABCDEF"
+            let hi = (b / 16).to_u64()
+            let lo = (b % 16).to_u64()
+            out.push("%")
+            out.push(hex[hi..hi + 1])
+            out.push(hex[lo..lo + 1])
+        }
+    }
+    out
+}
+
+/// Logs a milestone. systemd reads the `<5>` prefix as the priority "notice"; what the build's own
+/// commands print is "info", so they can't be mistaken for each other.
+priv fn say(msg: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("<5>$msg") }
+
 priv fn repo_url(config: Config, spec: Spec) -> str { "${config.repos}/${spec.repo}.git" }
 
 // Child processes. Their output goes straight to ours, which is the journal.
@@ -131,34 +162,40 @@ pub fn post_receive(updates: str, repo: Option<str>, branch: Option<str>) needs 
 @derive(Copy, Eq)
 pub enum Runner { Host, Docker }
 
+/// Names one build: the unit's invocation, and which of its builds this is.
+priv fn build_id(n: u64) -> str needs { std.sys.Env } { "${std.sys.Env.var("INVOCATION_ID") ?? "manual"}-$n" }
+
 /// Builds the newest commit of `spec`, then again if the branch moved meanwhile: systemd ignores
 /// a start request for a unit that is already running, so nothing else would build that push.
-pub fn build(config: Config, spec: Spec, runner: Runner) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+pub fn build(config: Config, spec: Spec, runner: Runner) needs { std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Failed } {
     let url = repo_url(config, spec)
-    let first = true
+    let n: u64 = 0
     loop {
+        say("==> cloning ${spec.repo}:${spec.git_ref}")
         let work = temp_dir()?
         let repo_dir = std.path.join(work, clone_dir(url))
         exec(["git", "clone", "--recurse-submodules", "-j8", "--branch", spec.git_ref.clone(), url.clone(), repo_dir.clone()], work)?
         let commit = capture(["git", "rev-parse", "HEAD"], repo_dir)?
-        std.sys.Stdio.eprintln("==> building ${spec.repo}:${spec.git_ref} at $commit")
+        say("==> building ${spec.repo}:${spec.git_ref} at $commit")
+        say("==> commit ${capture(["git", "log", "-1", "--format=%s"], repo_dir)?}")
         let result: Result<(), Failed> = try {
-            .Ok(build_checkout(config, spec, runner, first, work, repo_dir)?)
+            .Ok(build_checkout(config, spec, runner, build_id(n), n == 0, work, repo_dir)?)
         } catch {
             Failed { msg } => .Err(Failed { msg }),
         }
         let head = capture(["git", "ls-remote", url.clone(), "refs/heads/${spec.git_ref}"], "") ?? ""
         if head.is_empty() || head.starts_with(commit) {
             if result is .Err(e) { fail Failed { msg: e.msg.clone() } }
+            say("==> finished")
             return
         }
-        if result is .Err(e) { std.sys.Stdio.eprintln("error: ${e.msg}") }
-        std.sys.Stdio.eprintln("==> ${spec.git_ref} moved during the build")
-        first = false
+        if result is .Err(e) { std.sys.Stdio.eprintln("<3>error: ${e.msg}") } else { say("==> finished") }
+        say("==> ${spec.git_ref} moved during the build")
+        n += 1
     }
 }
 
-priv fn build_checkout(config: Config, spec: Spec, runner: Runner, first: bool, work: str, repo_dir: str) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+priv fn build_checkout(config: Config, spec: Spec, runner: Runner, id: str, first: bool, work: str, repo_dir: str) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
     let .Some(job) = load_job(repo_dir, "HEAD")? else { fail Failed { msg: "no build.yml" } }
     let wanted = if job.image is .Some(_) { Runner.Docker } else { Runner.Host }
     if wanted != runner {
@@ -169,42 +206,96 @@ priv fn build_checkout(config: Config, spec: Spec, runner: Runner, first: bool, 
     for source in job.sources {
         // The repository being built is already here, at the right commit.
         if clone_dir(source) != clone_dir(repo_dir) {
-            std.sys.Stdio.eprintln("==> source $source")
+            say("==> source $source")
             exec(["git", "clone", "--recurse-submodules", "-j8", source.clone()], work)?
         }
     }
-    let .Some(image) = job.image else { return run_steps(job, spec, work, .None)? }
+    let .Some(image) = job.image else {
+        let skipped = run_steps(job, spec, work, .None)?
+        return save_artifacts(job, spec, id, work, .None, skipped)?
+    }
     defer remove_containers(spec)
     let container = start_container(config, spec, image, work, repo_dir)?
-    run_steps(job, spec, "/workspace", .Some(container))?
+    let skipped = run_steps(job, spec, "/workspace", .Some(container.clone()))?
+    save_artifacts(job, spec, id, "/workspace", .Some(container), skipped)?
 }
 
-priv fn run_steps(job: Job, spec: Spec, root: str, container: Option<str>) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
-    for step in job.steps {
-        if step.branch is .Some(only) && only != spec.git_ref {
-            std.sys.Stdio.eprintln("==> step ${step.name} (skipped: only for $only)")
+/// Runs the steps in order; answers whether any was skipped for this branch.
+priv fn run_steps(job: Job, spec: Spec, root: str, container: Option<str>) -> bool needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let skipped = false
+    for i in 0..job.steps.len() {
+        if job.steps[i].branch is .Some(only) && only != spec.git_ref {
+            say("==> step ${job.steps[i].name} (skipped: only for $only)")
+            skipped = true
             continue
         }
-        std.sys.Stdio.eprintln("==> step ${step.name}")
-        let shell = step.shell ?? "sh"
-        let dir = if step.dir is .Some(d) { std.path.join(root, d) } else { root.clone() }
-        for command in step.commands {
-            std.sys.Stdio.eprintln("$$ $command")
-            match container {
-                .Some(id) => exec(["docker", "exec", "--workdir", dir.clone(), id.clone(), shell.clone(), "-c", command.clone()], "")?,
-                .None => exec([shell.clone(), "-c", command.clone()], dir)?,
-            }
+        try { run_step(job.steps[i], root, container)? } catch {
+            Failed { msg } => {
+                for rest in job.steps[i + 1..job.steps.len()] { say("==> step ${rest.name} (did not run)") }
+                fail Failed { msg }
+            },
         }
     }
+    skipped
+}
+
+priv fn run_step(step: Step, root: str, container: Option<str>) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    say("==> step ${step.name}")
+    let shell = step.shell ?? "sh"
+    let dir = if step.dir is .Some(d) { std.path.join(root, d) } else { root.clone() }
+    for command in step.commands {
+        say("$$ $command")
+        match container {
+            .Some(id) => exec(["docker", "exec", "--workdir", dir.clone(), id.clone(), shell.clone(), "-c", command.clone()], "")?,
+            .None => exec([shell.clone(), "-c", command.clone()], dir)?,
+        }
+    }
+}
+
+/// Copies the job's artifacts out of the workspace. They appear all at once, or not at all.
+priv fn save_artifacts(job: Job, spec: Spec, id: str, root: str, container: Option<str>, skipped: bool) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    if job.artifacts.is_empty() { return }
+    say("==> saving artifacts")
+    let dir = spec_dir(spec)
+    let partial = std.path.join(dir, ".partial-$id")
+    exec(["mkdir", "-p", partial.clone()], "")?
+    defer remove(partial)
+    for path in job.artifacts {
+        let from = std.path.join(root, path)
+        let to = std.path.join(partial, file_name(path))
+        let copied = try {
+            match container {
+                .Some(c) => exec(["docker", "cp", "--quiet", "--follow-link", "$c:$from", to.clone()], "")?,
+                .None => exec(["cp", "--", from.clone(), to.clone()], "")?,
+            }
+            exec(["test", "-f", to.clone()], "")?
+            true
+        } catch { Failed { .. } => false }
+        if copied {
+            say("==> artifact ${file_name(path)}")
+        } else if skipped {
+            // The step that makes it may be one this branch skips.
+            exec(["rm", "-rf", to.clone()], "")?
+            say("==> no artifact $path: a step was skipped")
+        } else {
+            fail Failed { msg: "artifact `$path` is not a file the build made" }
+        }
+    }
+    exec(["mv", "-T", partial.clone(), std.path.join(dir, id)], "")?
+    let kept = capture(["ls", "-1t", dir.clone()], "")?.lines()
+    for i in KEEP..kept.len() { remove(std.path.join(dir, kept[i])) }
 }
 
 /// Starts one idle container for the whole job, so what one step installs the next can use, and
 /// copies the workspace in, so the container never holds a mount of the host.
 priv fn start_container(config: Config, spec: Spec, image: Image, work: str, repo_dir: str) -> str needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
     let name = match image {
-        .Named { name } => name.clone(),
+        .Named { name } => {
+            say("==> image $name")
+            name.clone()
+        },
         .Build { context } => {
-            std.sys.Stdio.eprintln("==> image $context")
+            say("==> image $context")
             let id_file = "$work.image"
             exec(["docker", "build", "--iidfile", id_file.clone(), docker_context(context, repo_dir)], "")?
             capture(["cat", id_file], "")?
@@ -233,4 +324,12 @@ pub fn remove_containers(spec: Spec) needs { std.sys.Process, std.sys.Stdio } {
     } catch {
         Failed { msg } => std.sys.Stdio.eprintln("containers may be left behind: $msg"),
     }
+}
+
+/// Logs why a unit ended when the build itself couldn't: systemd killed it, or it crashed.
+pub fn log_end() needs { std.sys.Env, std.sys.Stdio } {
+    let result = std.sys.Env.var("SERVICE_RESULT") ?? "success"
+    // A build that exits with status 1 has said why.
+    if result == "success" || (result == "exit-code" && (std.sys.Env.var("EXIT_STATUS") ?? "") == "1") { return }
+    say("==> ended: $result")
 }

@@ -162,6 +162,94 @@ has built-from-directory
 expect finished build-docker git-image:main
 has built-from-git
 
+# Artifacts, from a job with and without an image
+
+for kind in host docker; do
+    repo "art-$kind"
+    { [ $kind = host ] || echo 'image: node:alpine'
+      cat <<Y
+steps:
+  - name: make
+    dir: art-$kind
+    commands: ['echo "$kind <b>made this</b>" > out.txt']
+  - name: extra
+    branch: other
+    commands: ['echo extra > extra.txt']
+artifacts: [art-$kind/out.txt, extra.txt]
+Y
+    } | put "art-$kind" build.yml
+    push "art-$kind"
+done
+repo no-art
+put no-art build.yml <<'Y'
+steps: [{name: a, commands: ['true']}]
+artifacts: [no-art/missing.txt]
+Y
+push no-art
+repo loud
+put loud build.yml <<'Y'
+steps: [{name: a, commands: ["seq 60000 | sed 's/^/line /'"]}]
+Y
+push loud
+repo slow
+put slow build.yml <<'Y'
+steps: [{name: wait, commands: ['sleep 300']}, {name: later, commands: ['true']}]
+Y
+push slow
+
+expect finished build art-host:main
+has "==> artifact out.txt"; has "==> no artifact extra.txt: a step was skipped"
+expect finished build-docker art-docker:main
+has "==> artifact out.txt"
+expect failed build no-art:main
+has "error: artifact \`no-art/missing.txt\` is not a file the build made"
+expect finished build loud:main
+for _ in $(seq 60); do journalctl --no-pager -o cat SYSTEMD_BUILD=slow:main | grep -qF 'sleep 300' && break; sleep 0.5; done
+
+# Only the last ten builds of a branch keep theirs
+
+for _ in $(seq 10); do systemd-build submit --wait art-host:main; done
+log=$(ls -A /var/lib/systemd-build/artifacts/art-host%3Amain)
+if [ "$(wc -l <<<"$log")" = 10 ]; then echo "ok   ten builds keep artifacts"; else bad "wanted artifacts of ten builds"; fi
+
+# The web frontend
+
+get() { curl -sS --max-time 20 --unix-socket /run/systemd-build-web.sock "$@"; }
+# shows PATH TEXT: that page has that text.
+shows() { log=$(get "http://web$1"); if grep -qF -- "$2" <<<"$log"; then echo "ok   $1 shows: $2"; else bad "$1 lacks: $2"; fi; }
+# page SPEC: the address of its newest build.
+page() { echo "/builds/$(journalctl -o json --no-pager -n1 SYSTEMD_BUILD="$1" -t systemd-build | grep -o '"_SYSTEMD_INVOCATION_ID":"[0-9a-f]*' | cut -d'"' -f4)-0"; }
+
+systemctl start systemd-build-web.socket
+log=$(get "http://web$(page loud:main)/log" | grep -c '^line')
+if [ "$log" = 60000 ]; then echo "ok   keeps every line of a loud build"; else bad "wanted 60000 lines"; fi
+shows / 'aria-label="slow, running"'
+shows /projects/broken 'Failed'
+shows /projects/nope 'Not found'
+build=$(page broken:main)
+shows "$build" 'sh exited with status 3'
+shows "$build?q=BEFORE" '<mark>before</mark>'
+shows "$(page slow:main)" 'Running the step wait'
+build=$(page art-docker:main)
+shows "$build" 'out.txt'
+shows "$build/artifacts/out.txt" 'docker <b>made this</b>'
+log=$(get -D - -o /dev/null "http://web$build/artifacts/out.txt")
+if grep -qi '^content-disposition: attachment' <<<"$log"; then echo "ok   artifacts are downloads"; else bad "artifact is not a download"; fi
+shows "$build/artifacts/..%2F..%2F..%2F..%2Fetc%2Fpasswd" 'Not found'
+log=$(get -o /dev/null -w '%{http_code}' -X POST http://web/)
+if [ "$log" = 405 ]; then echo "ok   refuses to write"; else bad "POST was not refused"; fi
+systemctl stop "$(systemd-escape --template=build@.service slow:main)"
+shows "$(page slow:main)" 'The build was cancelled.'
+
+# A build must not be able to use the web frontend, or lead it to files only it can read
+build=$(page art-host:main)
+file=/var/lib/systemd-build/artifacts/art-host%3Amain/${build#/builds/}/out.txt
+ln -sf /etc/shadow "$file"
+log=$(get "http://web$build/artifacts/out.txt")
+if grep -q root: <<<"$log"; then bad "followed a link"; else echo "ok   follows no links"; fi
+log=$(runuser -u git -- curl -sS --unix-socket /run/systemd-build-web.sock http://web/ 2>&1 || true)
+if grep -q '<html' <<<"$log"; then bad "another user reached the web frontend"; else echo "ok   only root reaches the web frontend"; fi
+
 # Nothing left behind, and the hook user can't touch other units
 
 log=$(docker ps --all --filter label=systemd-build)

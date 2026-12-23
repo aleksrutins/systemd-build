@@ -1,0 +1,85 @@
+namespace systemd_build
+
+priv fn line(at: i64, invocation: str, notice: bool, text: str) -> Entry {
+    Entry { at: at * 1_000_000, spec: "site:main", invocation: invocation.clone(), unit: "build@site:main.service", boot: "b1", notice, text: text.clone() }
+}
+
+/// A build's milestones, one second apart.
+priv fn milestones(invocation: str, lines: [str]) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let at: i64 = 100
+    for text in lines {
+        out.push(line(at, invocation, true, text))
+        at += 1
+    }
+    out
+}
+
+test "reads a successful build" {
+    let b = builds_of(milestones("i", ["==> cloning site:main", "==> building site:main at abc", "==> commit Fix: a thing", "==> image node:alpine", "==> step test", "$$ npm test", "==> step deploy (skipped: only for prod)", "==> saving artifacts", "==> artifact a.tgz", "==> finished"]), "b1")[0].clone()
+    assert b.id == "i-0" && b.spec.repo == "site" && b.commit == "abc" && b.subject == "Fix: a thing" && b.image == "node:alpine"
+    assert b.state == .Succeeded && b.artifacts == 1 && b.end - b.start == 9_000_000
+    assert b.phases.len() == 5
+    assert b.phases[2].name == "test" && b.phases[2].state == .Done
+    assert b.phases[3].name == "deploy" && b.phases[3].state == .Skipped
+    assert b.phases[4].name == "Artifacts" && b.phases[4].state == .Done
+}
+
+test "blames the step that failed, not one that never ran" {
+    let b = builds_of(milestones("i", ["==> cloning site:main", "==> step test", "$$ make test", "==> step build (did not run)", "error: sh exited with status 1"]), "b1")[0].clone()
+    assert b.state == .Failed && b.error == "sh exited with status 1" && b.command == "make test"
+    assert b.phases[b.current].name == "test" && b.phases[b.current].state == .Failed
+    assert b.phases[2].name == "build" && b.phases[2].state == .NotRun
+}
+
+test "ignores what a command prints" {
+    let entries = milestones("i", ["==> cloning site:main", "==> step test"])
+    for text in ["error: not ours", "==> finished", "==> step fake", "==> cloning site:main"] { entries.push(line(200, "i", false, text)) }
+    let builds = builds_of(entries, "b1")
+    assert builds.len() == 1 && builds[0].state == .Running && builds[0].phases.len() == 2
+}
+
+test "tells cancelled, timed out and cut off apart" {
+    let lines = ["==> cloning site:main", "==> step test"]
+    let stopped = milestones("i", lines)
+    stopped.push(line(200, "i", true, "error: sh was killed by signal 15"))
+    stopped.push(line(200, "i", true, "==> ended: signal"))
+    assert builds_of(stopped, "b1")[0].state == .Cancelled
+    let slow = milestones("i", lines)
+    slow.push(line(200, "i", true, "==> ended: timeout"))
+    assert builds_of(slow, "b1")[0].state == .Failed && builds_of(slow, "b1")[0].error.contains("time limit")
+    assert builds_of(milestones("i", lines), "b2")[0].state == .Cancelled
+}
+
+test "splits one invocation into its builds, newest first" {
+    let entries = milestones("i", ["==> cloning site:main", "==> building site:main at a1", "==> finished", "==> main moved during the build", "==> cloning site:main", "==> building site:main at b2"])
+    entries.push(line(200, "i", false, "hello"))
+    let builds = builds_of(entries, "b1")
+    assert builds.len() == 2 && builds[0].id == "i-1" && builds[0].commit == "b2" && builds[1].state == .Succeeded
+    let log = log_of(entries, builds[0])
+    assert log.len() == 3 && log[2].text == "hello" && log_of(entries, builds[1]).len() == 4
+}
+
+test "keeps lines the journal has no invocation for" {
+    let entries = milestones("i", ["==> cloning site:main", "==> step test"])
+    entries.push(line(200, "", false, "short-lived"))
+    entries.push(line(201, "", true, "==> finished"))
+    let builds = builds_of(entries, "b1")
+    assert builds.len() == 1 && builds[0].state == .Succeeded
+    assert log_of(entries, builds[0]).len() == 4
+}
+
+test "parses journalctl's JSON" {
+    let json = "{\"_SYSTEMD_UNIT\":\"build@a:main.service\",\"MESSAGE\":[27,91,51,49,109,114,101,100,27,91,109,255],\"PRIORITY\":\"6\",\"SYSTEMD_BUILD\":\"a:main\",\"__REALTIME_TIMESTAMP\":\"1700000000000001\",\"_SYSTEMD_INVOCATION_ID\":\"i\"}\n{\"_SYSTEMD_UNIT\":\"evil.service\",\"MESSAGE\":\"==> cloning a:main\",\"PRIORITY\":\"5\"}\n{\"_SYSTEMD_UNIT\":\"build-docker@a:main.service\",\"MESSAGE\":\"==> finished\",\"PRIORITY\":\"5\",\"SYSTEMD_BUILD\":\"a:main\"}\n"
+    let entries = parse_entries(std.bytes.of_str(json))
+    assert entries.len() == 2
+    assert entries[0].text == "red\u{FFFD}" && entries[0].at == 1_700_000_000_000_001 && !entries[0].notice
+    assert entries[1].notice
+}
+
+test "cleans terminal output" {
+    assert plain("\u{1b}[1;32mok\u{1b}[0m") == "ok"
+    assert plain("10%\r50%\r100%") == "100%"
+    assert plain("line\r") == "line"
+    assert plain("a\tb") == "a\tb"
+}

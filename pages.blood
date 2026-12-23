@@ -1,0 +1,372 @@
+/// The web frontend's pages. Every value from a build goes through `esc` before it is HTML.
+namespace systemd_build
+
+pub struct Artifact { pub name: str, pub size: u64 }
+
+/// What the log on a build's page is narrowed to.
+pub struct Filter {
+    pub text: str,
+    pub step: Option<u64>,
+    /// Also show the two lines on either side of a match.
+    pub near: bool,
+}
+
+/// Rows of the log one page shows at most; the download has them all.
+priv const MAX_ROWS: u64 = 5000
+
+pub fn esc(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+// Words for numbers
+
+pub fn duration(us: i64) -> str {
+    let s = if us > 0 { (us / 1_000_000).to_u64() } else { 0u64 }
+    if s < 60 { "$s s" } else if s < 3600 { if s % 60 == 0 { "${s / 60} min" } else { "${s / 60} min ${s % 60} s" } } else { "${s / 3600} h ${s % 3600 / 60} min" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn clock(us: i64) -> str {
+    let s = if us > 0 { (us / 1_000_000).to_u64() } else { 0u64 }
+    if s < 3600 { "${s / 60}:${two(s % 60)}" } else { "${s / 3600}:${two(s % 3600 / 60)}:${two(s % 60)}" }
+}
+
+pub fn file_size(bytes: u64) -> str {
+    let units = ["kB", "MB", "GB", "TB"]
+    if bytes < 1000 { return "$bytes B" }
+    let unit: u64 = 0
+    let tenths = bytes / 100
+    while tenths >= 9995 && unit < 3 {
+        tenths = (tenths + 500) / 1000
+        unit += 1
+    }
+    if tenths < 100 { "${tenths / 10}.${tenths % 10} ${units[unit]}" } else { "${(tenths + 5) / 10} ${units[unit]}" }
+}
+
+/// A moment, in UTC until the script rewrites it for the reader's clock in the given style:
+/// "list", "sentence" or "ago".
+priv fn time(at: i64, style: str) -> str {
+    let iso = std.time.format_rfc3339(std.time.Timestamp { ns: at / 1_000_000 * 1_000_000_000 })
+    "<time datetime=\"$iso\" data-style=\"$style\">${iso.replace("T", " ").replace("Z", " UTC")}</time>"
+}
+
+// Pieces
+
+priv fn icon(state: State) -> str {
+    let shape = match state {
+        .Succeeded => "<circle cx=\"9\" cy=\"9\" r=\"8\" class=\"line\"/><path d=\"M5.4 9.3l2.5 2.4 4.7-5\" class=\"line\"/>",
+        .Failed => "<rect x=\"1\" y=\"1\" width=\"16\" height=\"16\" rx=\"2\" class=\"fill\"/><path d=\"M5.5 5.5l7 7M12.5 5.5l-7 7\" class=\"cut\"/>",
+        .Running => "<circle cx=\"9\" cy=\"9\" r=\"8\" class=\"line\"/><path d=\"M9 3.8a5.2 5.2 0 0 1 0 10.4z\" class=\"fill\"/>",
+        .Cancelled => "<circle cx=\"9\" cy=\"9\" r=\"8\" class=\"line\"/><path d=\"M5 9h8\" class=\"line\"/>",
+    }
+    "<svg class=\"icon ${state_class(state)}\" aria-hidden=\"true\" viewBox=\"0 0 18 18\">$shape</svg>"
+}
+
+priv fn state_class(state: State) -> str {
+    match state { .Succeeded => "ok", .Failed => "failed", .Running => "running", .Cancelled => "cancelled" }
+}
+
+priv fn state_word(state: State) -> str {
+    match state { .Succeeded => "Succeeded", .Failed => "Failed", .Running => "Running", .Cancelled => "Cancelled" }
+}
+
+priv fn status(state: State) -> str { "<span class=\"status ${state_class(state)}\">${icon(state)}${state_word(state)}</span>" }
+
+pub fn project_url(repo: str) -> str {
+    let parts: Vec<str> = []
+    for part in repo.split("/") { parts.push(url_encode(part)) }
+    "/projects/${std.text.join(parts, "/")}"
+}
+
+/// The commit's subject, or the branch when the clone failed before there was one.
+priv fn title(b: Build) -> str { if b.subject.is_empty() { "${b.spec.repo}:${b.spec.git_ref}" } else { b.subject.clone() } }
+
+/// The newest build of each project, by project name. `builds` is newest first.
+pub fn projects(builds: Vec<Build>) -> Vec<Build> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<Build> = []
+    for b in builds {
+        if seen.insert(b.spec.repo.clone()) { out.push(b.clone()) }
+    }
+    out.sort_by { a, b => a.spec.repo.cmp(b.spec.repo) }
+    out
+}
+
+/// `current` is the project being looked at, `""` on the home page, `.None` on neither.
+priv fn nav(builds: Vec<Build>, current: Option<str>) -> str {
+    let home = if current is .Some(c) && c.is_empty() { " aria-current=\"page\"" } else { "" }
+    let out = "<a href=\"/\"$home><svg class=\"icon\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M2 8.2L9 2l7 6.2V16h-5v-4.6H7V16H2z\" class=\"line\"/></svg>Home</a>"
+    let all = projects(builds)
+    if all.is_empty() { return out }
+    out.push("<h2>Projects</h2><ul>")
+    for b in all {
+        let here = if current is .Some(c) && c == b.spec.repo { " aria-current=\"true\"" } else { "" }
+        let name = esc(b.spec.repo)
+        out.push("<li><a href=\"${project_url(b.spec.repo)}\"$here aria-label=\"$name, ${std.text.ascii_lower_str(state_word(b.state))}\">${icon(b.state)}<span>$name</span></a></li>")
+    }
+    out.push("</ul>")
+    out
+}
+
+/// A whole page. A `live` page refreshes the elements marked `data-refresh` while it is open.
+pub fn page(name: str, builds: Vec<Build>, current: Option<str>, live: bool, main: str) -> str {
+    let menu = nav(builds, current)
+    let head = if name.is_empty() { "systemd-build" } else { "${esc(name)} – systemd-build" }
+    let body = if live { "<body data-live>" } else { "<body>" }
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>$head</title>
+    <link rel="icon" href="/assets/icon.svg">
+    <link rel="stylesheet" href="/assets/style.css">
+    <script src="/assets/app.js" defer></script>
+    </head>
+    $body
+    <details class="bar"><summary><b>systemd-build</b><span>Projects</span></summary><nav aria-label="Projects" id="menu" data-refresh>$menu</nav></details>
+    <div class="shell">
+    <div class="side"><div><b>systemd-build</b><nav aria-label="Projects" id="side" data-refresh>$menu</nav></div></div>
+    <div class="content">
+    $main
+    </div>
+    </div>
+    </body>
+    </html>
+
+    """
+}
+
+pub fn message_page(builds: Vec<Build>, name: str, text: str) -> str {
+    page(name, builds, .None, false, "<main><h1 class=\"section\">${esc(name)}</h1><p>${esc(text)}</p></main>")
+}
+
+// Lists of builds
+
+/// `counts` holds how many artifacts are kept for each of `builds`.
+priv fn table(builds: Vec<Build>, counts: Vec<u64>, with_project: bool) -> str {
+    let project_head = if with_project { "<th scope=\"col\">Project</th>" } else { "" }
+    let out = "<div class=\"scroll\"><table><thead><tr><th scope=\"col\">Result</th>$project_head<th scope=\"col\" class=\"wide\">Commit</th><th scope=\"col\">Branch</th><th scope=\"col\">Started</th><th scope=\"col\">Took</th><th scope=\"col\">Artifacts</th></tr></thead><tbody>"
+    for i in 0..builds.len() {
+        let b = builds[i].clone()
+        let repo = if with_project { "<td><a class=\"strong\" href=\"${project_url(b.spec.repo)}\">${esc(b.spec.repo)}</a></td>" } else { "" }
+        let took = if b.state == .Running { "" } else { duration(b.end - b.start) }
+        let files = if counts[i] == 0 { "" } else if counts[i] == 1 { "1 file" } else { "${counts[i]} files" }
+        let started = time(b.start, if b.state == .Running { "ago" } else { "list" })
+        out.push("<tr><td>${status(b.state)}</td>$repo<th scope=\"row\"><a href=\"/builds/${esc(b.id)}\">${esc(title(b))}</a><code>${esc(short(b.commit))}</code></th><td>${esc(b.spec.git_ref)}</td><td>$started</td><td class=\"num\">$took</td><td>$files</td></tr>")
+    }
+    out.push("</tbody></table></div>")
+    out
+}
+
+priv fn short(commit: str) -> str { if commit.len() > 7 { commit[0..7].clone() } else { commit.clone() } }
+
+pub fn any_running(builds: Vec<Build>) -> bool {
+    for b in builds { if b.state == .Running { return true } }
+    false
+}
+
+pub fn home_page(builds: Vec<Build>, shown: Vec<Build>, counts: Vec<u64>) -> str {
+    let failed = ""
+    for b in projects(builds) {
+        if b.state == .Failed { failed.push("<li><a href=\"/builds/${esc(b.id)}\">${icon(b.state)}${esc(b.spec.repo)}</a></li>") }
+    }
+    let row = if failed.is_empty() { "" } else { "<ul class=\"failing\" aria-label=\"Failed projects\">$failed</ul>" }
+    let list = if shown.is_empty() {
+        "<p>Nothing has been built yet. Push to a repository that has a <code>build.yml</code>, or run <code>systemd-build submit REPO:BRANCH</code>.</p>"
+    } else { table(shown, counts, true) }
+    page("", builds, .Some(""), true, "<main id=\"main\" data-refresh>$row<h1 class=\"section\">Latest builds</h1>$list</main>")
+}
+
+/// `shown` is what `branch` leaves of the project's builds; `branches` is every branch it has.
+pub fn project_page(builds: Vec<Build>, repo: str, branches: Vec<str>, branch: str, shown: Vec<Build>, counts: Vec<u64>, more: bool) -> str {
+    let last = shown[0].clone()
+    let sub = if last.state == .Running { "${esc(last.spec.git_ref)} is building now." } else { "Last built ${time(last.start, "sentence")}, from ${esc(last.spec.git_ref)}, in ${duration(last.end - last.start)}." }
+    let links = ""
+    if branches.len() > 1 {
+        let url = project_url(repo)
+        let here = if branch.is_empty() { " aria-current=\"true\"" } else { "" }
+        links.push("<nav class=\"branches\" aria-label=\"Branch\"><a href=\"$url\"$here>All branches</a>")
+        for b in branches {
+            let on = if b == branch { " aria-current=\"true\"" } else { "" }
+            links.push("<a href=\"$url?branch=${url_encode(b)}\"$on>${esc(b)}</a>")
+        }
+        links.push("</nav>")
+    }
+    let rest = if more { "<p class=\"quiet\">Older builds are in the journal: <code>journalctl SYSTEMD_BUILD=${esc(repo)}:BRANCH</code></p>" } else { "" }
+    page(repo, builds, .Some(repo.clone()), true, "<header class=\"ok\" id=\"head\" data-refresh><h1>${esc(repo)}</h1><p>$sub</p></header><main id=\"main\" data-refresh><div class=\"between\"><h2 class=\"section\">Builds</h2>$links</div>${table(shown, counts, false)}$rest</main>")
+}
+
+// One build
+
+priv fn summary(b: Build, now: i64) -> str {
+    let at = time(b.start, "sentence")
+    let took = duration(b.end - b.start)
+    let phase = b.phases[b.current].clone()
+    let place = if phase.is_step { " in the step ${esc(phase.name)}" } else if phase.name == "Clone" { " while cloning" } else if phase.name == "Image" { " while preparing the image" } else { " while saving artifacts" }
+    match b.state {
+        .Succeeded => "Succeeded in $took, $at.",
+        .Failed => "Failed$place after $took, $at.",
+        .Cancelled => "Cancelled$place after $took, $at.",
+        .Running => if phase.is_step { "Running the step ${esc(phase.name)}. Started ${duration(now - b.start)} ago." } else { "Running. Started ${duration(now - b.start)} ago." },
+    }
+}
+
+priv fn outcome(b: Build, artifacts: Vec<Artifact>) -> str {
+    if b.state == .Running { return "<h2 class=\"section\">Artifacts</h2><p>Artifacts appear here when every step has finished.</p>" }
+    if b.state == .Succeeded {
+        if artifacts.is_empty() {
+            let why = if b.artifacts > 0 { "This build’s artifacts were removed. The last $KEEP builds of each branch keep theirs." } else { "This build made none. To keep files from a build, list them under <code>artifacts</code> in <code>build.yml</code>." }
+            return "<h2 class=\"section\">Artifacts</h2><p>$why</p>"
+        }
+        let rows = ""
+        for a in artifacts {
+            let name = esc(a.name)
+            rows.push("<tr><th scope=\"row\">$name</th><td class=\"quiet\">${file_size(a.size)}</td><td class=\"end\"><a class=\"button\" href=\"/builds/${esc(b.id)}/artifacts/${url_encode(a.name)}\" aria-label=\"Download $name\" download>Download</a></td></tr>")
+        }
+        return "<h2 class=\"section\">Artifacts</h2><table class=\"files\"><thead><tr><th scope=\"col\">File</th><th scope=\"col\">Size</th><td></td></tr></thead><tbody>$rows</tbody></table>"
+    }
+    let missed: Vec<str> = []
+    for p in b.phases { if p.state == .NotRun { missed.push("<strong>${esc(p.name)}</strong>") } }
+    let after = if missed.is_empty() { "" } else { " Not run: ${std.text.join(missed, ", ")}." }
+    let place = if b.command.is_empty() { "<p>${esc(b.error)}$after</p>" } else { "<p>The step <strong>${esc(b.phases[b.current].name)}</strong> stopped at this command.$after</p><pre>$$ ${esc(b.command)}</pre><p>${esc(b.error)}</p>" }
+    let heading = if b.state == .Cancelled { "Cancelled" } else { "What went wrong" }
+    "<h2 class=\"section\">$heading</h2>$place<p class=\"quiet\">No artifacts. They are saved only when every step succeeds.</p>"
+}
+
+/// The command that shows the build's log in a terminal.
+priv fn terminal(b: Build) -> str {
+    let until = if b.state == .Running { "" } else { " --until @${b.end / 1_000_000 + 1}" }
+    let spec = "${b.spec.repo}:${b.spec.git_ref}".replace("'", "'\\''")
+    "journalctl --since @${b.start / 1_000_000}$until SYSTEMD_BUILD='$spec'"
+}
+
+priv fn details(b: Build) -> str {
+    let runs = if b.unit.starts_with("build-docker@") { if b.image.is_empty() { "Docker" } else { "Docker, ${esc(b.image)}" } } else { "This machine, no image" }
+    let commit = if b.commit.is_empty() { "" } else { "<div><dt>Commit</dt><dd><code title=\"${esc(b.commit)}\">${esc(short(b.commit))}</code></dd></div>" }
+    "<h2 class=\"section\">Details</h2><dl>$commit<div><dt>Branch</dt><dd>${esc(b.spec.git_ref)}</dd></div><div><dt>Runs in</dt><dd>$runs</dd></div><div><dt>Unit</dt><dd><code>${esc(b.unit)}</code></dd></div><div><dt>Terminal</dt><dd><code>${esc(terminal(b))}</code></dd></div></dl>"
+}
+
+pub fn build_url(id: str, filter: Filter) -> str {
+    let query: Vec<str> = []
+    if !filter.text.is_empty() { query.push("q=${url_encode(filter.text)}") }
+    if filter.step is .Some(step) { query.push("step=$step") }
+    if filter.near { query.push("near=on") }
+    if query.is_empty() { "/builds/$id" } else { "/builds/$id?${std.text.join(query, "&")}" }
+}
+
+/// The bar of phases. Each links to its own part of the log, or back to all of it.
+priv fn strip(b: Build, filter: Filter, now: i64) -> str {
+    let out = "<nav class=\"strip\" id=\"strip\" aria-label=\"Show one step\" data-refresh>"
+    for i in 0..b.phases.len() {
+        let p = b.phases[i].clone()
+        let long = if p.state == .Running { now - p.start } else { p.end - p.start }
+        let on = filter.step is .Some(step) && step == i
+        let (class, took) = match p.state {
+            .Done => ("ok", duration(long)),
+            .Failed => (if b.state == .Cancelled { "waiting" } else { "failed" }, if b.state == .Cancelled { "Stopped after ${duration(long)}" } else { "Failed after ${duration(long)}" }),
+            .Running => ("running", "${duration(long)} so far"),
+            .Skipped => ("waiting", "Skipped"),
+            .NotRun => ("waiting", "Did not run"),
+        }
+        let next = Filter { text: filter.text.clone(), step: if on { .None } else { .Some(i) }, near: filter.near }
+        let here = if on { " aria-current=\"true\"" } else { "" }
+        let grow = if long > 1_000_000 { long / 1_000_000 } else { 1i64 }
+        out.push("<a class=\"$class\" style=\"flex-grow:$grow\" href=\"${esc(build_url(b.id, next))}\"$here><b>${esc(p.name)}</b><span>$took</span></a>")
+    }
+    out.push("</nav>")
+    out
+}
+
+/// Which lines `filter` keeps: matches, and those near one if asked.
+pub fn keep(log: Vec<LogLine>, filter: Filter) -> (Vec<bool>, u64) {
+    let needle = std.text.ascii_lower_str(filter.text.trim())
+    let here: Vec<bool> = []
+    let hits: Vec<bool> = []
+    let found: u64 = 0
+    for line in log {
+        let in_step = if filter.step is .Some(step) { line.phase == step } else { true }
+        let hit = in_step && (needle.is_empty() || std.text.ascii_lower_str(line.text).contains(needle))
+        if hit { found += 1 }
+        here.push(in_step)
+        hits.push(hit)
+    }
+    if !filter.near || needle.is_empty() { return (hits, found) }
+    let out: Vec<bool> = []
+    for i in 0..log.len() {
+        let close = false
+        for j in (if i < 2 { 0u64 } else { i - 2 })..std.num.min(i + 3, log.len()) { if hits[j] { close = true } }
+        out.push(here[i] && close)
+    }
+    (out, found)
+}
+
+/// Escapes `text`, marking each place `needle` (in lower case) is in it.
+priv fn marked(text: str, needle: str) -> str {
+    if needle.is_empty() { return esc(text) }
+    let low = std.text.ascii_lower_str(text)
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let at = low.find_from(needle, from) ?? break
+        let gap = text[from..at].clone()
+        let match_text = text[at..at + needle.len()].clone()
+        out.push("${esc(gap)}<mark>${esc(match_text)}</mark>")
+        from = at + needle.len()
+    }
+    let rest = text[from..text.len()].clone()
+    out.push(esc(rest))
+    out
+}
+
+priv fn log_rows(b: Build, log: Vec<LogLine>, filter: Filter) -> str {
+    let (kept, found) = keep(log, filter)
+    let needle = std.text.ascii_lower_str(filter.text.trim())
+    let count: u64 = 0
+    for k in kept { if k { count += 1 } }
+    let total = if found == log.len() { if found == 1 { "1 line" } else { "$found lines" } } else { "$found of ${log.len()} lines" }
+    let out = "<div class=\"log\" id=\"log\" data-refresh data-count=\"$total\">"
+    if count == 0 {
+        out.push("<p>No line matches this filter. <a class=\"button\" href=\"/builds/${esc(b.id)}\">Clear filter</a></p></div>")
+        return out
+    }
+    let skip = if count > MAX_ROWS { count - MAX_ROWS } else { 0u64 }
+    if skip > 0 { out.push("<p>Showing the last $MAX_ROWS lines. Filter the log, or download it, to see the rest.</p>") }
+    let n: u64 = 0
+    for i in 0..log.len() {
+        if !kept[i] { continue }
+        n += 1
+        if n <= skip { continue }
+        let line = log[i].at
+        // Where a build was silent, the log leaves a space that grows with the wait.
+        if needle.is_empty() && i > 0 && kept[i - 1] && line - log[i - 1].at >= 4_000_000 {
+            let quiet = line - log[i - 1].at
+            out.push("<div class=\"gap\" style=\"min-height:${std.num.min(22 + quiet / 1_000_000 * 2, 80)}px\">${duration(quiet)} without output</div>")
+        }
+        let bad = log[i].notice && (log[i].text.starts_with("error: ") || log[i].text.starts_with("==> ended: "))
+        let class = if bad { " bad" } else if log[i].notice { " mark" } else { "" }
+        let band = if (n - 1) / 3 % 2 == 0 { " band" } else { "" }
+        out.push("<div class=\"row$band$class\"><span>${clock(line - b.start)}</span><span>${marked(log[i].text, needle)}</span></div>")
+    }
+    out.push("</div>")
+    out
+}
+
+pub fn build_page(builds: Vec<Build>, b: Build, log: Vec<LogLine>, artifacts: Vec<Artifact>, filter: Filter, now: i64) -> str {
+    let live = b.state == .Running
+    let url = "/builds/${esc(b.id)}"
+    let step = if filter.step is .Some(s) { "<input type=\"hidden\" name=\"step\" value=\"$s\">" } else { "" }
+    let near = if filter.near { " checked" } else { "" }
+    let follow = if live { "<label class=\"check\" id=\"follow\" hidden><input type=\"checkbox\" checked>Follow new lines</label>" } else { "" }
+    page(title(b), builds, .Some(b.spec.repo.clone()), live, """
+    <header class="${state_class(b.state)}" id="head" data-refresh><a href="${project_url(b.spec.repo)}">All ${esc(b.spec.repo)} builds</a><h1>${esc(title(b))}</h1><p>${summary(b, now)}</p></header>
+    <main>
+    <div class="columns" id="about" data-refresh><section>${outcome(b, artifacts)}</section><section>${details(b)}</section></div>
+    <form class="tools" id="filter" action="$url" method="get"><h2 class="section">Log</h2><label class="search">Filter<input type="search" name="q" value="${esc(filter.text)}" placeholder="Text in a line" autocomplete="off" spellcheck="false"></label><label class="check"><input type="checkbox" name="near" value="on"$near>Keep nearby lines</label>$step$follow<noscript><button>Filter</button></noscript><output id="count"></output><a href="$url/log" download>Download log</a></form>
+    ${strip(b, filter, now)}
+    ${log_rows(b, log, filter)}
+    </main>
+    """)
+}

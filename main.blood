@@ -12,6 +12,8 @@ used by the units:
   systemd-build run-host REPO:REF
   systemd-build run-docker REPO:REF
   systemd-build cleanup REPO:REF
+  systemd-build log-end
+  systemd-build web
 """
 
 priv fn read_stdin() -> str needs { std.sys.Stdio } fails { Failed } {
@@ -26,7 +28,7 @@ priv fn read_stdin() -> str needs { std.sys.Stdio } fails { Failed } {
 }
 
 /// Runs one command line; `false` means it wasn't one we know.
-priv fn dispatch(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Failed } {
+priv fn dispatch(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { Failed } {
     if args.is_empty() { return false }
     if args[0] == "post-receive" {
         let repo: Option<str> = .None
@@ -38,6 +40,14 @@ priv fn dispatch(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, st
         }
         if i != args.len() { return false }
         post_receive(read_stdin()?, repo, branch)?
+        return true
+    }
+    if args.len() == 1 && args[0] == "log-end" {
+        log_end()
+        return true
+    }
+    if args.len() == 1 && args[0] == "web" {
+        serve()
         return true
     }
     let wait = args[0] == "submit" && args.len() == 3 && args[1] == "--wait"
@@ -59,14 +69,17 @@ priv fn dispatch(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, st
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
+        let args = std.os.args()
+        // In a unit, the prefix makes systemd log this as an error.
+        let prefix = if !args.is_empty() && args[0].starts_with("run-") { "<3>" } else { "" }
         try {
-            if dispatch(std.os.args())? { 0 } else {
+            if dispatch(args)? { 0 } else {
                 std.sys.Stdio.eprintln(USAGE)
                 2
             }
         } catch {
             Failed { msg } => {
-                std.sys.Stdio.eprintln("error: $msg")
+                std.sys.Stdio.eprintln("${prefix}error: $msg")
                 1
             },
         }

@@ -30,3 +30,7 @@ test "reads the config" {
         assert config.repos == "https://h" && config.docker_run_args.len() == 2
     }
 }
+
+test "keeps each branch's artifacts in one directory" {
+    assert spec_dir(parse_spec("org/app:feature/x y")?) == "/var/lib/systemd-build/artifacts/org%2Fapp%3Afeature%2Fx%20y"
+}

@@ -1,0 +1,255 @@
+/// `systemd-build web`: serves the read-only frontend to one connection on stdin and stdout.
+/// systemd listens on the socket and starts this for each connection, so there is no daemon.
+namespace systemd_build
+
+priv const ASSETS: str = "/usr/local/share/systemd-build"
+priv const HEAD_LIMIT: u64 = 16384
+
+pub struct Request {
+    pub method: str,
+    pub path: str,
+    /// The part after `?`, still encoded.
+    pub query: str,
+    /// The connection stays open for another request.
+    pub keep: bool,
+}
+
+pub enum Body {
+    Bytes { bytes: Vec<u8> },
+    /// A file inside a directory that builds can write to, so no part of it is trusted.
+    File { path: str },
+}
+
+pub struct Reply {
+    pub status: str,
+    pub kind: str,
+    pub headers: Vec<str>,
+    pub body: Body,
+}
+
+/// Reads a request's head. `.None` when it isn't one this server answers.
+pub fn parse_request(head: str) -> Option<Request> {
+    let lines = head.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 || !words[1].starts_with("/") || !words[2].starts_with("HTTP/1.") { return .None }
+    let keep = words[2] == "HTTP/1.1"
+    for line in lines[1..lines.len()] {
+        let low = std.text.ascii_lower_str(line)
+        if low.starts_with("connection:") && low.contains("close") { keep = false }
+        // Nothing here takes a body, so one is left unread and the connection closed.
+        if low.starts_with("transfer-encoding:") || (low.starts_with("content-length:") && low[15..low.len()].trim() != "0") { keep = false }
+    }
+    let target = words[1].clone()
+    let mark = target.find("?") ?? target.len()
+    let query = if mark < target.len() { target[mark + 1..target.len()].clone() } else { "" }
+    .Some(Request { method: words[0].clone(), path: target[0..mark].clone(), query, keep })
+}
+
+/// The decoded value of `name` in a query string, or `""`.
+pub fn param(query: str, name: str) -> str {
+    for pair in query.split("&") {
+        if pair.starts_with("$name=") {
+            let out = ""
+            std.enc.push_percent_decode_form_lossy(mut out, pair[name.len() + 1..pair.len()])
+            return out
+        }
+    }
+    ""
+}
+
+priv fn decode(text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, text)
+    out
+}
+
+priv fn html(status: str, page: str) -> Reply {
+    Reply { status: status.clone(), kind: "text/html; charset=utf-8", headers: [
+        "Cache-Control: no-store",
+        "Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    ], body: .Bytes(std.bytes.of_str(page)) }
+}
+
+priv fn asset(name: str) -> Option<Reply> needs { std.sys.Fs } {
+    let kind = match name {
+        "style.css" => "text/css; charset=utf-8",
+        "app.js" => "text/javascript; charset=utf-8",
+        "icon.svg" => "image/svg+xml",
+        "red-hat-display.woff2" => "font/woff2",
+        "red-hat-text.woff2" => "font/woff2",
+        "red-hat-mono.woff2" => "font/woff2",
+        _ => return .None,
+    }
+    let bytes = std.sys.Fs.read(std.path.join(ASSETS, name)) ?? return .None
+    let age = if kind == "font/woff2" { "604800" } else { "300" }
+    .Some(Reply { status: "200 OK", kind, headers: ["Cache-Control: private, max-age=$age"], body: .Bytes(bytes) })
+}
+
+priv fn artifacts_of(b: Build) -> Vec<Artifact> needs { std.sys.Fs } {
+    let out: Vec<Artifact> = []
+    let dir = std.path.join(spec_dir(b.spec), b.id)
+    let entries = std.sys.Fs.list(dir) ?? return out
+    for entry in entries {
+        let st = std.sys.Fs.lstat(std.path.join(dir, entry.name)) ?? continue
+        if st.kind == .File { out.push(Artifact { name: entry.name.clone(), size: st.len }) }
+    }
+    out
+}
+
+priv fn counts_of(builds: Vec<Build>) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    for b in builds { out.push(if b.artifacts == 0 { 0 } else { artifacts_of(b).len() }) }
+    out
+}
+
+priv fn some(builds: Vec<Build>, limit: u64, repo: str, branch: str) -> Vec<Build> {
+    let out: Vec<Build> = []
+    for b in builds {
+        if out.len() == limit { break }
+        if (repo.is_empty() || b.spec.repo == repo) && (branch.is_empty() || b.spec.git_ref == branch) { out.push(b.clone()) }
+    }
+    out
+}
+
+/// A name for a downloaded log, such as `site-main-4f2c9a1.log`.
+priv fn log_name(b: Build) -> str {
+    let commit = if b.commit.len() > 7 { "-${b.commit[0..7]}" } else { "" }
+    "${b.spec.repo}-${b.spec.git_ref}$commit.log".replace("/", "-")
+}
+
+priv fn attachment(name: str) -> str { "Content-Disposition: attachment; filename*=UTF-8''${url_encode(name)}" }
+
+pub fn respond(req: Request) -> Reply needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if req.path.starts_with("/assets/") {
+        if asset(req.path[8..req.path.len()]) is .Some(reply) { return reply }
+        return Reply { status: "404 Not Found", kind: "text/plain", headers: [], body: .Bytes([]) }
+    }
+    let builds = try { all_builds()? } catch {
+        Failed { msg } => return html("500 Internal Server Error", message_page([], "Can’t show builds", msg)),
+    }
+    try { route(req, builds)? } catch {
+        Failed { msg } => html("500 Internal Server Error", message_page(builds, "Can’t show this page", msg)),
+    }
+}
+
+priv fn route(req: Request, builds: Vec<Build>) -> Reply needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    if req.path == "/" {
+        let shown = some(builds, 30, "", "")
+        return html("200 OK", home_page(builds, shown, counts_of(shown)))
+    }
+    if req.path.starts_with("/projects/") {
+        let repo = decode(req.path[10..req.path.len()])
+        let branch = param(req.query, "branch")
+        let all = some(builds, builds.len(), repo, "")
+        let shown = some(all, 200, repo, branch)
+        if !shown.is_empty() {
+            let branches: Vec<str> = []
+            for b in all { if !branches.contains(b.spec.git_ref) { branches.push(b.spec.git_ref.clone()) } }
+            branches.sort()
+            return html("200 OK", project_page(builds, repo, branches, branch, shown, counts_of(shown), shown.len() == 200))
+        }
+    }
+    let parts = req.path.split("/")
+    if parts.len() >= 3 && parts[1] == "builds" {
+        for b in builds {
+            if b.id != parts[2] { continue }
+            if parts.len() == 3 {
+                let step: Option<u64> = (try std.num.parse_u64(param(req.query, "step"))).ok()
+                let filter = Filter { text: param(req.query, "q"), step, near: param(req.query, "near") == "on" }
+                let now = std.time.wall_ns() / 1000
+                return html("200 OK", build_page(builds, b, build_log(b)?, artifacts_of(b), filter, now))
+            }
+            if parts.len() == 4 && parts[3] == "log" {
+                let text = std.bytes.Bytes.new()
+                for line in build_log(b)? {
+                    text.push_str(line.text)
+                    text.push_byte('\n')
+                }
+                return Reply { status: "200 OK", kind: "text/plain; charset=utf-8", headers: ["Cache-Control: no-store", attachment(log_name(b))], body: .Bytes(std.bytes.Bytes.into_vec(move text)) }
+            }
+            if parts.len() == 5 && parts[3] == "artifacts" {
+                let name = decode(parts[4])
+                for a in artifacts_of(b) {
+                    // Only a name from the listing is ever opened.
+                    if a.name == name {
+                        return Reply { status: "200 OK", kind: "application/octet-stream", headers: ["Cache-Control: no-store", attachment(name)], body: .File("${spec_dir(b.spec)}/${b.id}/$name") }
+                    }
+                }
+            }
+        }
+    }
+    html("404 Not Found", message_page(builds, "Not found", "There is nothing at this address. A build disappears when the journal drops its log."))
+}
+
+priv fn head(reply: Reply, length: u64, keep: bool) -> str {
+    let out = "HTTP/1.1 ${reply.status}\r\nContent-Type: ${reply.kind}\r\nContent-Length: $length\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\n"
+    for h in reply.headers { out.push("$h\r\n") }
+    if !keep { out.push("Connection: close\r\n") }
+    out.push("\r\n")
+    out
+}
+
+/// Sends a reply; `false` when the connection can't be used again.
+priv fn send(reply: Reply, req: Request) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let bodiless = req.method == "HEAD"
+    match reply.body {
+        .Bytes { bytes } => {
+            std.sys.Stdio.write_out(std.bytes.of_str(head(reply, bytes.len(), req.keep)))?
+            if !bodiless { std.sys.Stdio.write_out(bytes)? }
+            req.keep
+        },
+        .File { path } => {
+            // Builds can write here. A link must not lead to a file only this unit can read.
+            let expected = "${std.sys.Fs.resolve(ARTIFACTS)?}${path[ARTIFACTS.len()..path.len()]}"
+            let fd = if std.sys.Fs.resolve(path)? == expected { std.sys.Fs.open(path, .ReadNonBlockNoFollow)? } else { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+            defer std.sys.Fs.close_quiet(move fd)
+            let st = std.sys.Fs.stat_fd(fd)?
+            if st.kind != .File { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+            std.sys.Stdio.write_out(std.bytes.of_str(head(reply, st.len, req.keep)))?
+            if bodiless { return req.keep }
+            let left = st.len
+            let chunk = std.bytes.Bytes.new()
+            while left > 0 {
+                chunk.clear()
+                let got = std.sys.Fs.read_some_max(fd, mut chunk, std.num.min(left, 262144))?
+                if got == 0 { return false }
+                std.sys.Stdio.write_out(chunk)?
+                left -= got
+            }
+            req.keep
+        },
+    }
+}
+
+/// The next request's head, without its blank line; `.None` at the end of the connection.
+priv fn read_head(mut pending: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        let text = std.text.from_utf8_lossy(pending)
+        if (try text.find("\r\n\r\n")) is .Ok(end) {
+            let rest = std.bytes.of_str(text[end + 4..text.len()])
+            pending.clear()
+            pending.push_bytes(rest)
+            return .Some(text[0..end].clone())
+        }
+        if pending.len() > HEAD_LIMIT { return .Some("") }
+        if std.sys.Stdio.read_in(mut pending)? == 0 { return .None }
+    }
+}
+
+pub fn serve() needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let pending = std.bytes.Bytes.new()
+    try {
+        while read_head(mut pending)? is .Some(text) {
+            let req = parse_request(text) ?? Request { method: "", path: "", query: "", keep: false }
+            let reply = if req.path.is_empty() {
+                Reply { status: "400 Bad Request", kind: "text/plain", headers: [], body: .Bytes([]) }
+            } else if req.method != "GET" && req.method != "HEAD" {
+                Reply { status: "405 Method Not Allowed", kind: "text/plain", headers: ["Allow: GET, HEAD"], body: .Bytes([]) }
+            } else { respond(req) }
+            if !send(reply, req)? { return }
+        }
+    } catch {
+        // The other side closing early is how browsers cancel a download.
+        std.sys.IoError { kind, path } => if !(kind is .BrokenPipe) { std.sys.Stdio.eprintln("connection ended: $kind $path") },
+    }
+}

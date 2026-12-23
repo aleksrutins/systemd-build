@@ -39,6 +39,9 @@ test "rejects mistakes instead of ignoring them" {
     assert error_of("steps:\n  - name: a\n    commands: make") == "`commands` must be a list"
     assert error_of("steps:\n  - name: a\n    commands: [{echo: x}]") == "`commands` must be a list of strings"
     assert error_of("image: {}") == "`image` needs a name or a `build`"
+    assert error_of("artifacts: [a/../../etc/passwd]") == "artifact `a/../../etc/passwd` must be a plain path inside the workspace"
+    assert error_of("artifacts: [/etc/passwd]") == "artifact `/etc/passwd` must be a plain path inside the workspace"
+    assert error_of("artifacts: [a/out.tgz, b/out.tgz]") == "two artifacts are named `out.tgz`"
     assert error_of("- a") == "build file must be a mapping"
 }
 
@@ -47,4 +50,10 @@ test "maps image.build to a docker build context" {
     assert docker_context("https://h/my-image.git:/", "/w") == "https://h/my-image.git"
     assert docker_context("https://h/my-image.git", "/w") == "https://h/my-image.git"
     assert docker_context("https://h:8443/i.git:/sub/dir", "/w") == "https://h:8443/i.git#:sub/dir"
+}
+
+test "reads artifacts" {
+    let job = parse_job("steps: []\nartifacts:\n  - app/dist/app.tgz\n  - app/report.html\n")?
+    assert job.artifacts.len() == 2 && file_name(job.artifacts[0]) == "app.tgz"
+    assert parse_job("steps: []")?.artifacts.is_empty()
 }

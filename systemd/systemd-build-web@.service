@@ -1,0 +1,27 @@
+# Serves the web frontend to one connection; systemd-build-web.socket starts it.
+[Unit]
+Description=systemd-build web connection
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/bin/systemd-build web
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+SyslogIdentifier=systemd-build-web
+# Keeps "Started" and "Deactivated" for every connection out of the journal.
+LogLevelMax=notice
+
+# It can read the journal and the artifacts, and write nothing.
+DynamicUser=yes
+SupplementaryGroups=systemd-journal systemd-build-users
+ReadOnlyPaths=/var/lib/systemd-build
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+MemoryMax=512M
