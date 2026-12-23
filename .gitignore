@@ -1,3 +1,4 @@
 .blood/
 *.o
 /systemd-build
+/dist/

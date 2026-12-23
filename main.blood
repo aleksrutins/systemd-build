@@ -13,7 +13,7 @@ used by the units:
   systemd-build run-docker REPO:REF
   systemd-build cleanup REPO:REF
   systemd-build log-end
-  systemd-build web
+  systemd-build web ASSETS
 """
 
 priv fn read_stdin() -> str needs { std.sys.Stdio } fails { Failed } {
@@ -46,8 +46,8 @@ priv fn dispatch(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, st
         log_end()
         return true
     }
-    if args.len() == 1 && args[0] == "web" {
-        serve()
+    if args.len() == 2 && args[0] == "web" {
+        serve(args[1])
         return true
     }
     let wait = args[0] == "submit" && args.len() == 3 && args[1] == "--wait"

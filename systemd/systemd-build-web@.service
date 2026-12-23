@@ -4,7 +4,7 @@ Description=systemd-build web connection
 CollectMode=inactive-or-failed
 
 [Service]
-ExecStart=/usr/local/bin/systemd-build web
+ExecStart=/usr/local/bin/systemd-build web /usr/local/share/systemd-build
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
