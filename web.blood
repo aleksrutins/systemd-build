@@ -1,8 +1,7 @@
-/// `systemd-build web`: serves the read-only frontend to one connection on stdin and stdout.
+/// `systemd-build web ASSETS`: serves the read-only frontend to one connection on stdin and stdout.
 /// systemd listens on the socket and starts this for each connection, so there is no daemon.
 namespace systemd_build
 
-priv const ASSETS: str = "/usr/local/share/systemd-build"
 priv const HEAD_LIMIT: u64 = 16384
 
 pub struct Request {
@@ -70,7 +69,7 @@ priv fn html(status: str, page: str) -> Reply {
     ], body: .Bytes(std.bytes.of_str(page)) }
 }
 
-priv fn asset(name: str) -> Option<Reply> needs { std.sys.Fs } {
+priv fn asset(assets: str, name: str) -> Option<Reply> needs { std.sys.Fs } {
     let kind = match name {
         "style.css" => "text/css; charset=utf-8",
         "app.js" => "text/javascript; charset=utf-8",
@@ -80,7 +79,7 @@ priv fn asset(name: str) -> Option<Reply> needs { std.sys.Fs } {
         "red-hat-mono.woff2" => "font/woff2",
         _ => return .None,
     }
-    let bytes = std.sys.Fs.read(std.path.join(ASSETS, name)) ?? return .None
+    let bytes = std.sys.Fs.read(std.path.join(assets, name)) ?? return .None
     let age = if kind == "font/woff2" { "604800" } else { "300" }
     .Some(Reply { status: "200 OK", kind, headers: ["Cache-Control: private, max-age=$age"], body: .Bytes(bytes) })
 }
@@ -119,9 +118,9 @@ priv fn log_name(b: Build) -> str {
 
 priv fn attachment(name: str) -> str { "Content-Disposition: attachment; filename*=UTF-8''${url_encode(name)}" }
 
-pub fn respond(req: Request) -> Reply needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+pub fn respond(assets: str, req: Request) -> Reply needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if req.path.starts_with("/assets/") {
-        if asset(req.path[8..req.path.len()]) is .Some(reply) { return reply }
+        if asset(assets, req.path[8..req.path.len()]) is .Some(reply) { return reply }
         return Reply { status: "404 Not Found", kind: "text/plain", headers: [], body: .Bytes([]) }
     }
     let builds = try { all_builds()? } catch {
@@ -236,7 +235,8 @@ priv fn read_head(mut pending: std.bytes.Bytes) -> Option<str> needs { std.sys.S
     }
 }
 
-pub fn serve() needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+/// `assets` is the directory with the stylesheet, script and fonts.
+pub fn serve(assets: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let pending = std.bytes.Bytes.new()
     try {
         while read_head(mut pending)? is .Some(text) {
@@ -245,7 +245,7 @@ pub fn serve() needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio
                 Reply { status: "400 Bad Request", kind: "text/plain", headers: [], body: .Bytes([]) }
             } else if req.method != "GET" && req.method != "HEAD" {
                 Reply { status: "405 Method Not Allowed", kind: "text/plain", headers: ["Allow: GET, HEAD"], body: .Bytes([]) }
-            } else { respond(req) }
+            } else { respond(assets, req) }
             if !send(reply, req)? { return }
         }
     } catch {

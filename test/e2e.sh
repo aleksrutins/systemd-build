@@ -1,9 +1,10 @@
 #!/bin/bash
 # End-to-end test: installs systemd-build, pushes to real repositories as `git`, and reads the
-# journal. It creates users and changes system files, so only run it as root on a throwaway machine.
+# journal. DIRECTORY is what to install, such as an unpacked release; the default is this
+# repository. PREFIX applies if it is set. It creates users and changes system files, so only run it as root on a throwaway machine.
 set -euo pipefail
 [ "${E2E_THROWAWAY_MACHINE:-}" = 1 ] || { echo "set E2E_THROWAWAY_MACHINE=1 on a disposable machine" >&2; exit 2; }
-cd "$(dirname "$0")/.."
+source=$(realpath "${1:-$(dirname "$0")/..}")
 
 root=/srv/git
 failures=0
@@ -58,7 +59,7 @@ git config --system --add safe.directory '*'
 as_git git config --global init.defaultBranch main
 as_git git config --global user.name e2e
 as_git git config --global user.email e2e@example.com
-./install.sh
+"$source/install.sh"
 echo "repos: $root" >/etc/systemd-build.yml
 systemctl try-restart polkit
 as_git git daemon --base-path="$root" --export-all --reuseaddr --detach --pid-file="$root/daemon.pid"
@@ -223,6 +224,7 @@ page() { echo "/builds/$(journalctl -o json --no-pager -n1 SYSTEMD_BUILD="$1" -t
 systemctl start systemd-build-web.socket
 log=$(get "http://web$(page loud:main)/log" | grep -c '^line')
 if [ "$log" = 60000 ]; then echo "ok   keeps every line of a loud build"; else bad "wanted 60000 lines"; fi
+shows /assets/style.css '{'
 shows / 'aria-label="slow, running"'
 shows /projects/broken 'Failed'
 shows /projects/nope 'Not found'

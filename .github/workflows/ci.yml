@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # by release.yml, which publishes the archives
 
 permissions:
   contents: read
@@ -17,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - { runner: ubuntu-24.04, arch: amd64, prefix: /usr/local }
+          - { runner: ubuntu-24.04-arm, arch: arm64, prefix: /usr }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -34,5 +37,25 @@ jobs:
       - run: blood check
       - run: blood test
       - run: blood build -o systemd-build
+      - name: Build the archive
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          name=systemd-build-$VERSION-linux-$ARCH
+          mkdir -p "dist/$name"
+          cp -r systemd-build install.sh systemd-build.yml README.md systemd assets "dist/$name"
+          tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" "$name"
+          echo "ARCHIVE=dist/$name" >> "$GITHUB_ENV"
       - name: End-to-end test
-        run: sudo E2E_THROWAWAY_MACHINE=1 test/e2e.sh
+        env:
+          PREFIX: ${{ matrix.prefix }}
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" -xzf "$ARCHIVE.tar.gz"
+          sudo E2E_THROWAWAY_MACHINE=1 PREFIX="$PREFIX" test/e2e.sh "$RUNNER_TEMP/unpacked/$(basename "$ARCHIVE")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ env.ARCHIVE }}.tar.gz
+          if-no-files-found: error

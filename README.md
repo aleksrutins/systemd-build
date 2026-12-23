@@ -43,11 +43,26 @@ With an image, all steps share one container and run as root in it. The workspac
 
 ## Install
 
-Needs systemd, Git and polkit, plus Docker for jobs with an image. Building needs [Blood](https://github.com/anomalyco/blood) 0.0.19 and Clang 16+.
+Needs systemd, Git and polkit, plus Docker for jobs with an image. Download the archive for your machine, `amd64` or `arm64`, from [Releases](https://github.com/aleksrutins/systemd-build/releases). It needs glibc 2.34 or newer. Unpack it and run the installer in it:
+
+```sh
+tar -xzf systemd-build-*-linux-amd64.tar.gz
+cd systemd-build-*-linux-amd64
+sudo ./install.sh
+```
+
+The program and the web frontend's assets go under `/usr/local`. For another place, set `PREFIX` after `sudo`, which drops variables set before it:
+
+```sh
+sudo PREFIX=/opt/systemd-build ./install.sh
+```
+
+`PREFIX` can't be under `/home`, `/root`, `/run/user`, `/tmp` or `/var/tmp`, which the units can't see. If its `bin` is not in `PATH`, use the full path of `systemd-build` in hooks and commands. Units and configuration always go in `/etc`, and artifacts in `/var/lib/systemd-build`.
+
+To build it yourself, use [Blood](https://github.com/anomalyco/blood) 0.0.19 and Clang 16+, then run `install.sh` the same way:
 
 ```sh
 BLOOD_CPU=generic blood build -o systemd-build
-sudo ./install.sh
 ```
 
 Then set `repos` in `/etc/systemd-build.yml` to the URL or directory that holds your repositories. For a directory, let the build users read it with `git config --system --add safe.directory '/srv/git/*'` (Git 2.46+), or list each repository.
@@ -124,4 +139,8 @@ sudo systemctl stop build@app:main        # cancel
 
 ## Tests
 
-`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. CI runs both on x86-64 and arm64.
+`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. CI runs both on x86-64 and arm64, and installs from the archives it builds.
+
+## Releases
+
+Pushing a tag that starts with `v` runs CI on it, then publishes a GitHub release with the two archives it tested and their `SHA256SUMS`.
