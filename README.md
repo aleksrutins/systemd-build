@@ -89,3 +89,7 @@ sudo systemctl stop build@app:main        # cancel
 - **Pushes during a build:** a branch has one build at a time. If it moves meanwhile, the newest commit is built next and any in between are skipped. A push in the instant between that last check and the unit exiting can be missed; `submit` it.
 - **Limits:** builds time out after an hour (`TimeoutStartSec=`). `MemoryMax=` and similar settings in a drop-in cover `build@`, but not containers, which Docker runs outside the unit. Use `docker_run_args` for those.
 - **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. Only build code you trust.
+
+## Tests
+
+`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. CI runs both on x86-64 and arm64.
