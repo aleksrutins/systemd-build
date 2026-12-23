@@ -1,0 +1,236 @@
+/// Resolving `repo:ref`, choosing a unit for it, and running its build.
+namespace systemd_build
+
+pub struct Config {
+    /// Prefix that repository names are resolved under: a URL or a local directory.
+    pub repos: str,
+    /// Extra `docker run` arguments, such as volumes.
+    pub docker_run_args: Vec<str>,
+}
+
+pub struct Spec { pub repo: str, pub git_ref: str }
+
+/// Splits `repo:ref` at the first colon. A repository is only ever a name under `Config.repos`,
+/// so a spec can't point a build at somewhere else.
+pub fn parse_spec(spec: str) -> Spec fails { Failed } {
+    let colon = spec.find(":") ?? fail Failed { msg: "`$spec` is not repo:ref" }
+    let git_ref: view str = spec[colon + 1..spec.len()]
+    let repo: view str = spec[0..colon]
+    let name = without_git(repo.to_owned())
+    for part in name.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.starts_with("-") {
+            fail Failed { msg: "`$name` is not a repository name" }
+        }
+    }
+    if git_ref.is_empty() || git_ref.starts_with("-") { fail Failed { msg: "`$git_ref` is not a ref" } }
+    Spec { repo: name, git_ref: git_ref.to_owned() }
+}
+
+priv fn without_git(name: str) -> str {
+    if name.ends_with(".git") { name[0..name.len() - 4].clone() } else { name.clone() }
+}
+
+/// The directory `git clone` picks for `url`.
+pub fn clone_dir(url: str) -> str {
+    let path = url.clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let parts = path.replace(":", "/").split("/")
+    without_git(parts[parts.len() - 1])
+}
+
+pub fn load_config(path: str) -> Config needs { std.sys.Fs } fails { Failed } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { msg: "can't read $path: $kind" },
+        std.Malformed { .. } => fail Failed { msg: "$path is not UTF-8" },
+    }
+    let doc = parse_yaml(text)?
+    let root = root_map(doc, path, ["repos", "docker_run_args"])?
+    let .Some(repos) = opt_str(doc, root, "repos")? else { fail Failed { msg: "$path needs `repos`" } }
+    Config { repos, docker_run_args: strings(doc, root, "docker_run_args")? }
+}
+
+priv fn repo_url(config: Config, spec: Spec) -> str { "${config.repos}/${spec.repo}.git" }
+
+// Child processes. Their output goes straight to ours, which is the journal.
+
+priv fn run(argv: [str], cwd: str, stdout: std.sys.Stream) -> str needs { std.sys.Process } fails { Failed } {
+    let cmd = std.sys.command(argv[0])
+    for a in argv[1..argv.len()] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, cwd)
+    cmd.stdout = stdout.clone()
+    cmd.stderr = .Inherit
+    let out = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { msg: "can't start ${argv[0]}: $kind" },
+    }
+    match out.status {
+        .Code { code } if code == 0 => out.stdout.trim(),
+        .Code { code } => fail Failed { msg: "${argv[0]} exited with status $code" },
+        .Signal { number } => fail Failed { msg: "${argv[0]} was killed by signal $number" },
+        .Unknown => fail Failed { msg: "${argv[0]} ended abnormally" },
+    }
+}
+
+priv fn exec(argv: [str], cwd: str) needs { std.sys.Process } fails { Failed } {
+    let _ = run(argv, cwd, .Inherit)?
+}
+
+priv fn capture(argv: [str], cwd: str) -> str needs { std.sys.Process } fails { Failed } {
+    run(argv, cwd, .Capture)?
+}
+
+priv fn temp_dir() -> str needs { std.sys.Process } fails { Failed } {
+    capture(["mktemp", "--directory", "/var/tmp/build.XXXXXXXX"], "")?
+}
+
+/// The build file at `rev` of the repository in `dir`; `.None` when that commit has none.
+priv fn load_job(dir: str, rev: str) -> Option<Job> needs { std.sys.Process } fails { Failed } {
+    let found = capture(["git", "ls-tree", "--name-only", rev.clone(), "build.yml", "build.json"], dir)?.lines()
+    let file = if found.contains("build.yml") { "build.yml" } else if found.contains("build.json") { "build.json" } else { return .None }
+    let text = capture(["git", "show", "$rev:$file"], dir)?
+    try { .Some(parse_job(text)?) } catch { Failed { msg } => fail Failed { msg: "$file: $msg" } }
+}
+
+// Submitting
+
+priv fn start_unit(job: Job, spec: Spec, wait: bool) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let template = if job.image is .Some(_) { "build-docker@.service" } else { "build@.service" }
+    let unit = capture(["systemd-escape", "--template=$template", "${spec.repo}:${spec.git_ref}"], "")?
+    std.sys.Stdio.eprintln("starting $unit")
+    if wait { exec(["systemctl", "start", unit], "")? } else { exec(["systemctl", "start", "--no-block", unit], "")? }
+}
+
+pub fn submit(config: Config, spec: Spec, wait: bool) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let dir = temp_dir()?
+    defer remove(dir)
+    exec(["git", "clone", "--quiet", "--bare", "--depth=1", "--branch", spec.git_ref.clone(), repo_url(config, spec), dir.clone()], "")?
+    let .Some(job) = load_job(dir, "HEAD")? else { fail Failed { msg: "${spec.repo}:${spec.git_ref} has no build.yml" } }
+    start_unit(job, spec, wait)?
+}
+
+priv fn remove(dir: str) needs { std.sys.Process, std.sys.Stdio } {
+    try { exec(["rm", "-rf", dir.clone()], "")? } catch { Failed { msg } => std.sys.Stdio.eprintln("left $dir behind: $msg") }
+}
+
+/// Starts a build for each branch in `updates`, the lines Git feeds a post-receive hook.
+pub fn post_receive(updates: str, repo: Option<str>, branch: Option<str>) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let name = repo ?? clone_dir(capture(["git", "rev-parse", "--absolute-git-dir"], "")?)
+    for update in updates.lines() {
+        let words = update.split(" ")
+        if words.len() != 3 || !words[2].starts_with("refs/heads/") { continue }
+        let pushed: view str = words[2][11..words[2].len()]
+        if branch is .Some(only) && only != pushed { continue }
+        if words[1].replace("0", "").is_empty() { continue } // the branch was deleted
+        if load_job("", words[1])? is .Some(job) {
+            start_unit(job, parse_spec("$name:$pushed")?, false)?
+        }
+    }
+}
+
+// Building
+
+@derive(Copy, Eq)
+pub enum Runner { Host, Docker }
+
+/// Builds the newest commit of `spec`, then again if the branch moved meanwhile: systemd ignores
+/// a start request for a unit that is already running, so nothing else would build that push.
+pub fn build(config: Config, spec: Spec, runner: Runner) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let url = repo_url(config, spec)
+    let first = true
+    loop {
+        let work = temp_dir()?
+        let repo_dir = std.path.join(work, clone_dir(url))
+        exec(["git", "clone", "--recurse-submodules", "-j8", "--branch", spec.git_ref.clone(), url.clone(), repo_dir.clone()], work)?
+        let commit = capture(["git", "rev-parse", "HEAD"], repo_dir)?
+        std.sys.Stdio.eprintln("==> building ${spec.repo}:${spec.git_ref} at $commit")
+        let result: Result<(), Failed> = try {
+            .Ok(build_checkout(config, spec, runner, first, work, repo_dir)?)
+        } catch {
+            Failed { msg } => .Err(Failed { msg }),
+        }
+        let head = capture(["git", "ls-remote", url.clone(), "refs/heads/${spec.git_ref}"], "") ?? ""
+        if head.is_empty() || head.starts_with(commit) {
+            if result is .Err(e) { fail Failed { msg: e.msg.clone() } }
+            return
+        }
+        if result is .Err(e) { std.sys.Stdio.eprintln("error: ${e.msg}") }
+        std.sys.Stdio.eprintln("==> ${spec.git_ref} moved during the build")
+        first = false
+    }
+}
+
+priv fn build_checkout(config: Config, spec: Spec, runner: Runner, first: bool, work: str, repo_dir: str) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let .Some(job) = load_job(repo_dir, "HEAD")? else { fail Failed { msg: "no build.yml" } }
+    let wanted = if job.image is .Some(_) { Runner.Docker } else { Runner.Host }
+    if wanted != runner {
+        // A push that adds or removes `image` starts the other unit itself.
+        if !first { return }
+        fail Failed { msg: if wanted == .Docker { "this job has an image: start it as build-docker@" } else { "this job has no image: start it as build@" } }
+    }
+    for source in job.sources {
+        // The repository being built is already here, at the right commit.
+        if clone_dir(source) != clone_dir(repo_dir) {
+            std.sys.Stdio.eprintln("==> source $source")
+            exec(["git", "clone", "--recurse-submodules", "-j8", source.clone()], work)?
+        }
+    }
+    let .Some(image) = job.image else { return run_steps(job, spec, work, .None)? }
+    defer remove_containers(spec)
+    let container = start_container(config, spec, image, work, repo_dir)?
+    run_steps(job, spec, "/workspace", .Some(container))?
+}
+
+priv fn run_steps(job: Job, spec: Spec, root: str, container: Option<str>) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    for step in job.steps {
+        if step.branch is .Some(only) && only != spec.git_ref {
+            std.sys.Stdio.eprintln("==> step ${step.name} (skipped: only for $only)")
+            continue
+        }
+        std.sys.Stdio.eprintln("==> step ${step.name}")
+        let shell = step.shell ?? "sh"
+        let dir = if step.dir is .Some(d) { std.path.join(root, d) } else { root.clone() }
+        for command in step.commands {
+            std.sys.Stdio.eprintln("$$ $command")
+            match container {
+                .Some(id) => exec(["docker", "exec", "--workdir", dir.clone(), id.clone(), shell.clone(), "-c", command.clone()], "")?,
+                .None => exec([shell.clone(), "-c", command.clone()], dir)?,
+            }
+        }
+    }
+}
+
+/// Starts one idle container for the whole job, so what one step installs the next can use, and
+/// copies the workspace in, so the container never holds a mount of the host.
+priv fn start_container(config: Config, spec: Spec, image: Image, work: str, repo_dir: str) -> str needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let name = match image {
+        .Named { name } => name.clone(),
+        .Build { context } => {
+            std.sys.Stdio.eprintln("==> image $context")
+            let id_file = "$work.image"
+            exec(["docker", "build", "--iidfile", id_file.clone(), docker_context(context, repo_dir)], "")?
+            capture(["cat", id_file], "")?
+        },
+    }
+    let argv: Vec<str> = [
+        "docker", "run", "--detach", "--init", "--user=0:0", "--workdir=/workspace", "--entrypoint=sleep",
+        "--log-driver=none", "--label", label(spec),
+    ]
+    for a in config.docker_run_args { argv.push(a.clone()) }
+    argv.push(name)
+    argv.push("infinity")
+    let id = capture(argv, "")?
+    exec(["docker", "cp", "--quiet", "$work/.", "$id:/workspace"], "")?
+    id
+}
+
+priv fn label(spec: Spec) -> str { "systemd-build=${spec.repo}:${spec.git_ref}" }
+
+/// Removes this job's containers. The unit also runs this after a build ends, however it ended.
+pub fn remove_containers(spec: Spec) needs { std.sys.Process, std.sys.Stdio } {
+    try {
+        for id in capture(["docker", "ps", "--all", "--quiet", "--filter", "label=${label(spec)}"], "")?.lines() {
+            let _ = capture(["docker", "rm", "--force", "--volumes", id.clone()], "")?
+        }
+    } catch {
+        Failed { msg } => std.sys.Stdio.eprintln("containers may be left behind: $msg"),
+    }
+}

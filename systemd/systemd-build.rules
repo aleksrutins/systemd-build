@@ -1,0 +1,9 @@
+// Lets the user that runs Git hooks start builds, and nothing else.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "git" &&
+        action.lookup("verb") == "start" &&
+        /^build(-docker)?@.+\.service$/.test(action.lookup("unit"))) {
+        return polkit.Result.YES;
+    }
+});

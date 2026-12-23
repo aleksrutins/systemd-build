@@ -1,0 +1,126 @@
+/// The build file: `cid`'s `BuildJob` schema plus an optional `image`.
+namespace systemd_build
+
+/// Anything that stops a build, worded for the person reading the journal.
+pub struct Failed { pub msg: str }
+
+pub struct Step {
+    pub name: str,
+    pub dir: Option<str>,
+    pub shell: Option<str>,
+    pub branch: Option<str>,
+    pub commands: Vec<str>,
+}
+
+pub enum Image {
+    /// `image: node:alpine`
+    Named { name: str },
+    /// `image: { build: ./ci }` or `image: { build: https://host/repo.git:/dir }`
+    Build { context: str },
+}
+
+pub struct Job {
+    pub image: Option<Image>,
+    pub sources: Vec<str>,
+    pub steps: Vec<Step>,
+}
+
+pub fn parse_job(text: str) -> Job fails { Failed } {
+    let doc = parse_yaml(text)?
+    let root = root_map(doc, "build file", ["image", "sources", "steps"])?
+    let steps: Vec<Step> = []
+    for id in items(doc, root, "steps")? {
+        check_map(doc, id, "step", ["name", "dir", "shell", "branch", "commands"])?
+        let .Some(name) = opt_str(doc, id, "name")? else { fail Failed { msg: "every step needs a `name`" } }
+        steps.push(Step {
+            name,
+            dir: opt_str(doc, id, "dir")?,
+            shell: opt_str(doc, id, "shell")?,
+            branch: opt_str(doc, id, "branch")?,
+            commands: strings(doc, id, "commands")?,
+        })
+    }
+    Job { image: parse_image(doc, root)?, sources: strings(doc, root, "sources")?, steps }
+}
+
+priv fn parse_image(doc: yaml.Doc, root: yaml.NodeId) -> Option<Image> fails { Failed } {
+    let .Some(id) = field(doc, root, "image") else { return .None }
+    if doc.kind(id) is .Scalar {
+        let .Some(name) = opt_str(doc, root, "image")? else { return .None }
+        return .Some(.Named { name })
+    }
+    check_map(doc, id, "image", ["build"])?
+    let .Some(context) = opt_str(doc, id, "build")? else { fail Failed { msg: "`image` needs a name or a `build`" } }
+    .Some(.Build { context })
+}
+
+/// The context argument for `docker build`. A URL's `:/dir` suffix becomes Docker's own `#:dir`;
+/// anything else is a path relative to `repo_dir`, the checkout holding the build file.
+pub fn docker_context(context: str, repo_dir: str) -> str {
+    let scheme = context.find("://") ?? return std.path.join(repo_dir, context)
+    let colon = context.find_from(":/", scheme + 3) ?? return context.clone()
+    let url: view str = context[0..colon]
+    let dir: view str = context[colon + 2..context.len()]
+    if dir.is_empty() { url.to_owned() } else { "$url#:$dir" }
+}
+
+// YAML helpers, shared with the config file.
+
+pub fn parse_yaml(text: str) -> yaml.Doc fails { Failed } {
+    try {
+        yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, ..yaml.Options.default() })?
+    } catch {
+        yaml.Error { line, msg, .. } => fail Failed { msg: "line $line: $msg" },
+    }
+}
+
+pub fn root_map(doc: yaml.Doc, what: str, keys: [str]) -> yaml.NodeId fails { Failed } {
+    let .Some(root) = doc.root_id() else { fail Failed { msg: "$what is empty" } }
+    check_map(doc, root, what, keys)?
+    root
+}
+
+/// Requires `id` to be a map holding only `keys`, so a typo is an error and not a skipped setting.
+priv fn check_map(doc: yaml.Doc, id: yaml.NodeId, what: str, keys: [str]) fails { Failed } {
+    if !(doc.kind(id) is .Map) { fail Failed { msg: "$what must be a mapping" } }
+    for i in 0..doc.pair_count(id) {
+        let key = match doc.at(id, i * 2) { .Some(k) => doc.as_str(k) ?? "?", .None => "?" }
+        let known = false
+        for k in keys { if k == key { known = true } }
+        if !known { fail Failed { msg: "$what has an unknown key `$key`" } }
+    }
+}
+
+/// The value at `key`, following an alias; `.None` when it is missing or null.
+priv fn field(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Option<yaml.NodeId> {
+    let .Some(raw) = doc.get(id, key) else { return .None }
+    let .Some(value) = doc.resolve(raw) else { return .None }
+    if doc.is_null(value) { .None } else { .Some(value) }
+}
+
+pub fn opt_str(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Option<str> fails { Failed } {
+    let .Some(value) = field(doc, id, key) else { return .None }
+    let .Some(s) = doc.as_str(value) else { fail Failed { msg: "`$key` must be a string" } }
+    .Some(s)
+}
+
+priv fn items(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Vec<yaml.NodeId> fails { Failed } {
+    let out: Vec<yaml.NodeId> = []
+    let .Some(list) = field(doc, id, key) else { return out }
+    if !(doc.kind(list) is .Seq) { fail Failed { msg: "`$key` must be a list" } }
+    for i in 0..doc.child_count(list) {
+        if doc.at(list, i) is .Some(raw) {
+            out.push(doc.resolve(raw) ?? raw)
+        }
+    }
+    out
+}
+
+pub fn strings(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Vec<str> fails { Failed } {
+    let out: Vec<str> = []
+    for item in items(doc, id, key)? {
+        let .Some(s) = doc.as_str(item) else { fail Failed { msg: "`$key` must be a list of strings" } }
+        out.push(s)
+    }
+    out
+}

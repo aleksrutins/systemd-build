@@ -1,0 +1,24 @@
+# Builds a repository whose build.yml has no `image`: build@REPO:REF.service
+[Unit]
+Description=Build of %I
+Wants=network-online.target
+After=network-online.target
+# Results stay in the journal, so failed builds don't pile up as failed units.
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+# The ":" stops systemd expanding "$" in a branch name.
+ExecStart=:/usr/local/bin/systemd-build run-host %I
+SyslogIdentifier=systemd-build
+LogExtraFields=SYSTEMD_BUILD=%I
+TimeoutStartSec=1h
+
+# DynamicUser= implies PrivateTmp=, so the workspace in /var/tmp is private to the
+# build and systemd deletes it afterwards. It also makes the rest of the system
+# read-only: list deploy targets under ReadWritePaths= in a drop-in.
+DynamicUser=yes
+Group=systemd-build-users
+UMask=0002
+WorkingDirectory=/var/tmp
+Environment=HOME=/var/tmp

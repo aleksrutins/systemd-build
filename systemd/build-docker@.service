@@ -1,0 +1,25 @@
+# Builds a repository whose build.yml has an `image`: build-docker@REPO:REF.service
+# The commands run in a container; this unit clones, drives Docker and carries the logs.
+[Unit]
+Description=Docker build of %I
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+ExecStart=:/usr/local/bin/systemd-build run-docker %I
+# Runs however the build ended, including a timeout or `systemctl stop`.
+ExecStopPost=:/usr/local/bin/systemd-build cleanup %I
+SyslogIdentifier=systemd-build
+LogExtraFields=SYSTEMD_BUILD=%I
+TimeoutStartSec=1h
+
+DynamicUser=yes
+Group=systemd-build-users
+# Access to the Docker socket amounts to root. Only this unit has it, not build@.
+SupplementaryGroups=docker
+UMask=0002
+WorkingDirectory=/var/tmp
+Environment=HOME=/var/tmp
