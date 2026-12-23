@@ -1,0 +1,7 @@
+# /etc/systemd-build.yml
+
+# Where repositories live: a URL or a local directory. `app` is REPOS/app.git.
+repos: https://git.example.com
+
+# Extra `docker run` arguments for jobs with an image, such as a deploy target.
+# docker_run_args: ["--volume=/var/www:/var/www"]

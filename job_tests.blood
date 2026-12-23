@@ -1,0 +1,50 @@
+namespace systemd_build
+
+priv fn error_of(text: str) -> str {
+    try { let _ = parse_job(text)?; "no error" } catch { Failed { msg } => msg }
+}
+
+test "parses cid's own build file shape" {
+    let job = parse_job("sources:\n  - https://h/cid.git\nsteps:\n  - name: build\n    dir: cid\n    branch: main\n    shell: bash\n    commands:\n      - go build -o cid .\n      - true\n  - name: docs\n    commands: [echo hi]\n")?
+    assert job.image is .None
+    assert job.sources[0] == "https://h/cid.git"
+    assert job.steps.len() == 2
+    assert job.steps[0].dir == Option.Some("cid")
+    assert job.steps[0].branch == Option.Some("main")
+    assert job.steps[0].shell == Option.Some("bash")
+    assert job.steps[0].commands[1] == "true"
+    assert job.steps[1].dir is .None
+}
+
+test "accepts JSON, as cid did by default" {
+    let job = parse_job("{\"sources\": [], \"steps\": [{\"name\": \"a\", \"commands\": [\"echo \\\"x\\\"\"]}]}")?
+    assert job.steps[0].commands[0] == "echo \"x\""
+}
+
+test "reads each form of image" {
+    assert parse_job("image: node:alpine\nsteps: []")?.image is .Some(.Named { name }) && name == "node:alpine"
+    assert parse_job("image:\n  build: ./ci\nsteps: []")?.image is .Some(.Build { context }) && context == "./ci"
+    assert parse_job("image:\nsteps: []")?.image is .None
+}
+
+test "follows YAML aliases" {
+    let job = parse_job("steps:\n  - name: a\n    commands: &c [one, two]\n  - name: b\n    commands: *c\n")?
+    assert job.steps[1].commands[1] == "two"
+}
+
+test "rejects mistakes instead of ignoring them" {
+    assert error_of("step: []") == "build file has an unknown key `step`"
+    assert error_of("steps:\n  - name: a\n    command: [x]") == "step has an unknown key `command`"
+    assert error_of("steps:\n  - commands: [x]") == "every step needs a `name`"
+    assert error_of("steps:\n  - name: a\n    commands: make") == "`commands` must be a list"
+    assert error_of("steps:\n  - name: a\n    commands: [{echo: x}]") == "`commands` must be a list of strings"
+    assert error_of("image: {}") == "`image` needs a name or a `build`"
+    assert error_of("- a") == "build file must be a mapping"
+}
+
+test "maps image.build to a docker build context" {
+    assert docker_context("./ci", "/w/app") == "/w/app/ci" || docker_context("./ci", "/w/app") == "/w/app/./ci"
+    assert docker_context("https://h/my-image.git:/", "/w") == "https://h/my-image.git"
+    assert docker_context("https://h/my-image.git", "/w") == "https://h/my-image.git"
+    assert docker_context("https://h:8443/i.git:/sub/dir", "/w") == "https://h:8443/i.git#:sub/dir"
+}

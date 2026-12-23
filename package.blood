@@ -1,0 +1,6 @@
+Package {
+    name: "systemd_build"
+    version: "0.1.0"
+    entry: "systemd_build.main"
+    deps: [Dep { name: "yaml", source: .Blood, caps: [] }]
+}

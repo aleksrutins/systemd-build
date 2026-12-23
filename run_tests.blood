@@ -1,0 +1,32 @@
+namespace systemd_build
+
+priv fn spec_error(spec: str) -> bool {
+    try { let _ = parse_spec(spec)?; false } catch { Failed { .. } => true }
+}
+
+test "splits a spec at the first colon" {
+    let spec = parse_spec("org/app:feature/x")?
+    assert spec.repo == "org/app" && spec.git_ref == "feature/x"
+    assert parse_spec("app.git:v1")?.repo == "app"
+}
+
+test "keeps specs inside the configured repositories" {
+    for bad in ["app", "app:", ":main", "../app:main", "a/../b:main", "/etc:main", "-x:main", "app:--upload-pack=x"] {
+        assert spec_error(bad)
+    }
+}
+
+test "names a clone's directory as git does" {
+    assert clone_dir("https://h/cid.git") == "cid"
+    assert clone_dir("https://h/org/cid/") == "cid"
+    assert clone_dir("git@h:cid.git") == "cid"
+    assert clone_dir("/var/tmp/x/cid") == "cid"
+}
+
+test "reads the config" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("c.yml", "repos: https://h\ndocker_run_args: [-v, '/a:/a']\n")?
+        let config = load_config("c.yml")?
+        assert config.repos == "https://h" && config.docker_run_args.len() == 2
+    }
+}
