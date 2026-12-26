@@ -1,0 +1,42 @@
+namespace systemd_build
+
+priv fn refused(args: Vec<str>) -> bool {
+    try {
+        let _ = cli.parse<Cli>(args)?
+        false
+    } catch {
+        u => u.code == 2,
+    }
+}
+
+test "submit takes --wait on either side of the build" {
+    assert cli.parse<Cli>(["submit", "--wait", "app:main"])? is .Submit { wait: true, spec: "app:main" }
+    assert cli.parse<Cli>(["submit", "app:main", "--wait"])? is .Submit { wait: true, spec: "app:main" }
+    assert cli.parse<Cli>(["submit", "app:main"])? is .Submit { wait: false, spec: "app:main" }
+}
+
+test "post-receive takes its options in any order" {
+    assert cli.parse<Cli>(["post-receive"])? is .PostReceive { branch: .None, repo: .None }
+    assert cli.parse<Cli>(["post-receive", "-r", "org/app", "-b", "main"])? is .PostReceive { branch: .Some("main"), repo: .Some("org/app") }
+}
+
+test "the units' command lines parse" {
+    assert cli.parse<Cli>(["run-host", "--", "app:main"])? is .RunHost { spec: "app:main" }
+    assert cli.parse<Cli>(["run-docker", "--", "app:main"])? is .RunDocker { spec: "app:main" }
+    assert cli.parse<Cli>(["cleanup", "--", "app:main"])? is .Cleanup { spec: "app:main" }
+    assert cli.parse<Cli>(["log-end"])? is .LogEnd
+    assert cli.parse<Cli>(["web", "/usr/local/share/systemd-build"])? is .Web { assets: "/usr/local/share/systemd-build" }
+}
+
+test "a build that looks like an option stays a build after --" {
+    assert cli.parse<Cli>(["run-host", "--", "--help"])? is .RunHost { spec: "--help" }
+}
+
+test "bad command lines are refused" {
+    assert refused([])
+    assert refused(["nope"])
+    assert refused(["submit"])
+    assert refused(["submit", "a:b", "c:d"])
+    assert refused(["post-receive", "-b"])
+    assert refused(["log-end", "extra"])
+}

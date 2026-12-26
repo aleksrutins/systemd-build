@@ -9,9 +9,9 @@ CollectMode=inactive-or-failed
 
 [Service]
 Type=oneshot
-ExecStart=:/usr/local/bin/systemd-build run-docker %I
+ExecStart=:/usr/local/bin/systemd-build run-docker -- %I
 # These run however the build ended, including a timeout or `systemctl stop`.
-ExecStopPost=:/usr/local/bin/systemd-build cleanup %I
+ExecStopPost=:/usr/local/bin/systemd-build cleanup -- %I
 ExecStopPost=:/usr/local/bin/systemd-build log-end
 SyslogIdentifier=systemd-build
 # The web frontend follows a build by its log, so none of it may be dropped.
