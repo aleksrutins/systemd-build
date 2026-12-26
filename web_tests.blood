@@ -23,12 +23,38 @@ test "filters a log" {
     assert kept("nothing", .None, true) == "......"
 }
 
-test "parses requests" {
-    assert parse_request("GET /builds/x-0?q=a+b%26c&near=on HTTP/1.1\r\nHost: h") is .Some(r) && r.path == "/builds/x-0" && r.keep && param(r.query, "q") == "a b&c" && param(r.query, "near") == "on" && param(r.query, "step") == ""
-    assert parse_request("GET / HTTP/1.1\r\nConnection: close") is .Some(c) && !c.keep
-    assert parse_request("POST / HTTP/1.1\r\nContent-Length: 5") is .Some(p) && !p.keep
-    assert parse_request("nonsense") is .None
-    assert parse_request("GET http://h/ HTTP/1.1") is .None
+test "decodes a query" {
+    assert param("q=a+b%26c&near=on", "q") == "a b&c" && param("q=a+b%26c&near=on", "near") == "on" && param("q=a", "step") == "" && param("", "q") == ""
+}
+
+/// What the server writes for these requests on one connection.
+priv fn answers(requests: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(requests)
+        serve("assets")
+        std.sys.Stdio.Capture.stdout_text()?
+    }
+}
+
+test "answers requests on one connection" {
+    provide { std.sys.Process.Test, std.sys.Clock.Fixed, std.sys.MemFs() } {
+        std.sys.Fs.create_dir("assets")?
+        std.sys.write_text("assets/style.css", "body{}")?
+        let get = "GET /assets/style.css HTTP/1.1\r\nHost: h\r\n"
+        let two = answers("$get\r\nHEAD /assets/style.css HTTP/1.1\r\nHost: h\r\n\r\n")?
+        assert two.split("HTTP/1.1 200 OK\r\n").len() == 3 && two.split("Content-Length: 6\r\n").len() == 3 && two.split("body{}").len() == 2
+        assert two.contains("X-Content-Type-Options: nosniff\r\n") && two.contains("Cache-Control: private, max-age=300\r\n") && !two.contains("Connection: close")
+        // Nothing is answered after a request that ends the connection.
+        let closed = answers("${get}Connection: close\r\n\r\n$get\r\n")?
+        assert closed.split("HTTP/1.1 ").len() == 2 && closed.contains("Connection: close\r\n")
+        let post = answers("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello")?
+        assert post.starts_with("HTTP/1.1 405 ") && post.contains("Allow: GET, HEAD\r\n")
+        assert answers("nonsense\r\n\r\n")?.starts_with("HTTP/1.1 400 ")
+        // A tunnel and its login add headers to those of the browser.
+        let many = get.clone()
+        for i in 0..100 { many.push("X-Header-$i: ${"a".repeat(100)}\r\n") }
+        assert answers("$many\r\n")?.starts_with("HTTP/1.1 200 ")
+    }
 }
 
 test "escapes everything a build can name" {
