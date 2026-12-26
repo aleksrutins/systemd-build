@@ -1,0 +1,16 @@
+image: ubuntu:24.04
+steps:
+  - name: install tools
+    commands:
+      - apt-get update
+      - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates clang curl git
+      - curl -fsSL --retry 3 -o /tmp/install-blood.sh https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
+      - sh /tmp/install-blood.sh --version 0.0.19
+  - name: build
+    dir: systemd-build
+    commands:
+      - $HOME/.blood/bin/blood pkg fetch
+      # Not tuned to the build machine's CPU, so the program runs on others too.
+      - BLOOD_CPU=generic $HOME/.blood/bin/blood build -o systemd-build
+artifacts:
+  - systemd-build/systemd-build
