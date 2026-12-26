@@ -1,0 +1,11 @@
+namespace systemd_build.docker
+
+test "makes Git trust each clone, and nothing else" {
+    let args = trust_args(["app", "dep"])
+    assert args.len() == 5
+    assert args[0] == "--env=GIT_CONFIG_COUNT=2"
+    assert args[1] == "--env=GIT_CONFIG_KEY_0=safe.directory"
+    assert args[2] == "--env=GIT_CONFIG_VALUE_0=/workspace/app"
+    assert args[3] == "--env=GIT_CONFIG_KEY_1=safe.directory"
+    assert args[4] == "--env=GIT_CONFIG_VALUE_1=/workspace/dep"
+}

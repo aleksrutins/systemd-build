@@ -1,20 +1,48 @@
 namespace systemd_build.web.page
 
 /// `shown` is what `branch` leaves of the project's builds; `branches` is every branch it has.
-pub fn project_page(builds: Vec<systemd_build.history.Build>, repo: str, branches: Vec<str>, branch: str, shown: Vec<systemd_build.history.Build>, counts: Vec<u64>, more: bool) -> str {
+pub fn project_page(builds: Vec<systemd_build.history.Build>, repo: str, branches: Vec<str>, branch: str, shown: Vec<systemd_build.history.Build>, counts: Vec<u64>, more: bool) -> html.Html fails { html.Error } {
     let last = shown[0].clone()
-    let sub = if last.state == .Running { "${esc(last.spec.git_ref)} is building now." } else { "Last built ${time(last.start, "sentence")}, from ${esc(last.spec.git_ref)}, in ${duration(last.end - last.start)}." }
-    let links = ""
-    if branches.len() > 1 {
-        let url = project_url(repo)
-        let here = if branch.is_empty() { " aria-current=\"true\"" } else { "" }
-        links.push("<nav class=\"branches\" aria-label=\"Branch\"><a href=\"$url\"$here>All branches</a>")
-        for b in branches {
-            let on = if b == branch { " aria-current=\"true\"" } else { "" }
-            links.push("<a href=\"$url?branch=${systemd_build.url.encode(b)}\"$on>${esc(b)}</a>")
-        }
-        links.push("</nav>")
+    let sub = if last.state == .Running {
+        html.strict"${last.spec.git_ref} is building now."?
+    } else {
+        html.strict"Last built ${time(last.start, "sentence")?}, from ${last.spec.git_ref}, in ${duration(last.end - last.start)}."?
     }
-    let rest = if more { "<p class=\"quiet\">Older builds are in the journal: <code>journalctl SYSTEMD_BUILD=${esc(repo)}:BRANCH</code></p>" } else { "" }
-    page(repo, builds, .Some(repo.clone()), true, "<header class=\"ok\" id=\"head\" data-refresh><h1>${esc(repo)}</h1><p>$sub</p></header><main id=\"main\" data-refresh><div class=\"between\"><h2 class=\"section\">Builds</h2>$links</div>${table(shown, counts, false)}$rest</main>")
+    let links = if branches.len() > 1 { branch_links(project_url(repo), branches, branch)? } else { html.Html.empty() }
+    let rest = if more {
+        html.strict"""
+        <p class="quiet">Older builds are in the journal: <code>journalctl SYSTEMD_BUILD=$repo:BRANCH</code></p>
+        """?
+    } else { html.Html.empty() }
+    page(repo, builds, .Some(repo.clone()), true, html.strict"""
+    <header class="ok" id="head" data-refresh>
+        <h1>$repo</h1>
+        <p>$sub</p>
+    </header>
+    <main id="main" data-refresh>
+        <div class="between">
+            <h2 class="section">Builds</h2>
+            $links
+        </div>
+        ${table(shown, counts, false)?}
+        $rest
+    </main>
+    """?)?
+}
+
+priv fn branch_links(url: str, branches: Vec<str>, current: str) -> html.Html fails { html.Error } {
+    let links: Vec<html.Html> = []
+    for b in branches {
+        let on = html.attr_if("aria-current", "true", b == current)
+        links.push(html.strict"""
+        <a href="$url?branch=${systemd_build.url.encode(b)}"$on>$b</a>
+        """?)
+    }
+    let all = html.attr_if("aria-current", "true", current.is_empty())
+    html.strict"""
+    <nav class="branches" aria-label="Branch">
+        <a href="$url"$all>All branches</a>
+        $links
+    </nav>
+    """?
 }

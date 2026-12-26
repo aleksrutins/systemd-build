@@ -7,9 +7,9 @@ pub layer Docker(run_args: view Vec<str>): systemd_build.job.Sandbox needs { std
         if image is .Some(_) { .None } else { .Some("this job has no image: start it as build@") }
     }
 
-    fn open(spec: systemd_build.spec.Spec, image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout) -> systemd_build.job.Room fails { systemd_build.Failed } {
+    fn open(spec: systemd_build.spec.Spec, image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout, clones: Vec<str>) -> systemd_build.job.Room fails { systemd_build.Failed } {
         let .Some(wanted) = image else { fail systemd_build.Failed { msg: "this job has no image" } }
-        let id = start_container(run_args, spec, prepare_image(wanted, checkout)?, checkout.work)?
+        let id = start_container(run_args, spec, prepare_image(wanted, checkout)?, checkout.work, clones)?
         systemd_build.job.Room { id, root: WORKSPACE }
     }
 

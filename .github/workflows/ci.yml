@@ -24,7 +24,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
-      BLOOD_VERSION: 0.0.19
+      BLOOD_VERSION: 0.0.23
       BLOOD_CPU: generic
     steps:
       - uses: actions/checkout@v5

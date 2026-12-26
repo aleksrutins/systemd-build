@@ -49,3 +49,11 @@ test "leaves a job for the other unit to that unit" {
     assert built("", ["c1"]).contains("failed: no build.yml")
     assert built("step: []", ["c1"]).contains("failed: build.yml: build file has an unknown key `step`")
 }
+
+test "lists each repository in the workspace once" {
+    let job = parse("sources: [https://h/app.git, https://h/org/dep.git]\nsteps: []")?
+    let dirs = clone_dirs(job, Checkout { work: "/w", dir: "/w/app", commit: "c", subject: "s" })
+    assert dirs.len() == 2
+    assert dirs[0] == "app"
+    assert dirs[1] == "dep"
+}

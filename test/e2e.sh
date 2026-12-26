@@ -135,11 +135,15 @@ push named
 repo local-image
 put local-image ci/Dockerfile <<'Y'
 FROM node:alpine
-RUN echo built-from-directory > /which
+RUN apk add --no-cache git && echo built-from-directory > /which
 Y
-put local-image build.yml <<'Y'
+put local-image build.yml <<Y
 image: {build: ./ci}
-steps: [{name: a, commands: [cat /which]}]
+sources: [$root/dep.git]
+steps:
+  - name: a
+    dir: local-image
+    commands: [cat /which, 'git log -1 --format=git-works-%s', 'git -C ../dep log -1 --format=dep-works-%s']
 Y
 push local-image
 repo image-source
@@ -158,7 +162,7 @@ push git-image
 expect finished build-docker named:main
 has 42; has kept; has /workspace/named
 expect finished build-docker local-image:main
-has built-from-directory
+has built-from-directory; has git-works-test; has dep-works-test
 expect finished build-docker git-image:main
 has built-from-git
 

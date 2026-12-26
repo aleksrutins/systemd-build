@@ -26,9 +26,12 @@ pub fn file_size(bytes: u64) -> str {
 
 /// A moment, in UTC until the script rewrites it for the reader's clock in the given style:
 /// "list", "sentence" or "ago".
-priv fn time(at: i64, style: str) -> str {
+priv fn time(at: i64, style: str) -> html.Html fails { html.Error } {
     let iso = std.time.format_rfc3339(std.time.Timestamp { ns: at / 1_000_000 * 1_000_000_000 })
-    "<time datetime=\"$iso\" data-style=\"$style\">${iso.replace("T", " ").replace("Z", " UTC")}</time>"
+    let text = iso.replace("T", " ").replace("Z", " UTC")
+    html.strict"""
+    <time datetime="$iso" data-style="$style">$text</time>
+    """?
 }
 
 priv fn short(commit: str) -> str { if commit.len() > 7 { commit[0..7].clone() } else { commit.clone() } }

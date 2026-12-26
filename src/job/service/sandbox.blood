@@ -6,7 +6,8 @@ pub struct Room { pub id: str, pub root: str }
 pub service Sandbox {
     /// Why jobs with this image can't run here; `.None` when they can.
     fn refuses(image: Option<Image>) -> Option<str>;
-    fn open(spec: systemd_build.spec.Spec, image: Option<Image>, checkout: Checkout) -> Room fails { systemd_build.Failed };
+    /// `clones` are the directories in the workspace that hold a repository.
+    fn open(spec: systemd_build.spec.Spec, image: Option<Image>, checkout: Checkout, clones: Vec<str>) -> Room fails { systemd_build.Failed };
     fn exec(room: Room, shell: str, dir: str, command: str) fails { systemd_build.Failed };
     /// Copies a file from the room to the path `to` on this machine.
     fn copy_out(room: Room, from: str, to: str) fails { systemd_build.Failed };

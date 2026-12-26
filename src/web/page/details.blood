@@ -7,8 +7,36 @@ priv fn terminal(b: systemd_build.history.Build) -> str {
     "journalctl --since @${b.start / 1_000_000}$until SYSTEMD_BUILD='$spec'"
 }
 
-priv fn details(b: systemd_build.history.Build) -> str {
-    let runs = if b.unit.starts_with("build-docker@") { if b.image.is_empty() { "Docker" } else { "Docker, ${esc(b.image)}" } } else { "This machine, no image" }
-    let commit = if b.commit.is_empty() { "" } else { "<div><dt>Commit</dt><dd><code title=\"${esc(b.commit)}\">${esc(short(b.commit))}</code></dd></div>" }
-    "<h2 class=\"section\">Details</h2><dl>$commit<div><dt>Branch</dt><dd>${esc(b.spec.git_ref)}</dd></div><div><dt>Runs in</dt><dd>$runs</dd></div><div><dt>Unit</dt><dd><code>${esc(b.unit)}</code></dd></div><div><dt>Terminal</dt><dd><code>${esc(terminal(b))}</code></dd></div></dl>"
+priv fn details(b: systemd_build.history.Build) -> html.Html fails { html.Error } {
+    let runs = if b.unit.starts_with("build-docker@") { if b.image.is_empty() { "Docker" } else { "Docker, ${b.image}" } } else { "This machine, no image" }
+    let commit = if b.commit.is_empty() { html.Html.empty() } else {
+        html.strict"""
+        <div>
+            <dt>Commit</dt>
+            <dd><code title="${b.commit}">${short(b.commit)}</code></dd>
+        </div>
+        """?
+    }
+    html.strict"""
+    <h2 class="section">Details</h2>
+    <dl>
+        $commit
+        <div>
+            <dt>Branch</dt>
+            <dd>${b.spec.git_ref}</dd>
+        </div>
+        <div>
+            <dt>Runs in</dt>
+            <dd>$runs</dd>
+        </div>
+        <div>
+            <dt>Unit</dt>
+            <dd><code>${b.unit}</code></dd>
+        </div>
+        <div>
+            <dt>Terminal</dt>
+            <dd><code>${terminal(b)}</code></dd>
+        </div>
+    </dl>
+    """?
 }

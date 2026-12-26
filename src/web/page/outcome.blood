@@ -1,23 +1,72 @@
 namespace systemd_build.web.page
 
-priv fn outcome(b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>) -> str {
-    if b.state == .Running { return "<h2 class=\"section\">Artifacts</h2><p>Artifacts appear here when every step has finished.</p>" }
+priv fn outcome(b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>) -> html.Html fails { html.Error } {
+    if b.state == .Running {
+        return html.strict"""
+        <h2 class="section">Artifacts</h2>
+        <p>Artifacts appear here when every step has finished.</p>
+        """?
+    }
     if b.state == .Succeeded {
         if artifacts.is_empty() {
-            let why = if b.artifacts > 0 { "This build’s artifacts were removed. The last ${systemd_build.artifact.KEEP} builds of each branch keep theirs." } else { "This build made none. To keep files from a build, list them under <code>artifacts</code> in <code>build.yml</code>." }
-            return "<h2 class=\"section\">Artifacts</h2><p>$why</p>"
+            let why = if b.artifacts > 0 {
+                html.strict"This build’s artifacts were removed. The last ${systemd_build.artifact.KEEP} builds of each branch keep theirs."?
+            } else {
+                html.strict"This build made none. To keep files from a build, list them under <code>artifacts</code> in <code>build.yml</code>."?
+            }
+            return html.strict"""
+            <h2 class="section">Artifacts</h2>
+            <p>$why</p>
+            """?
         }
-        let rows = ""
+        let rows: Vec<html.Html> = []
         for a in artifacts {
-            let name = esc(a.name)
-            rows.push("<tr><th scope=\"row\">$name</th><td class=\"quiet\">${file_size(a.size)}</td><td class=\"end\"><a class=\"button\" href=\"/builds/${esc(b.id)}/artifacts/${systemd_build.url.encode(a.name)}\" aria-label=\"Download $name\" download>Download</a></td></tr>")
+            rows.push(html.strict"""
+            <tr>
+                <th scope="row">${a.name}</th>
+                <td class="quiet">${file_size(a.size)}</td>
+                <td class="end">
+                    <a class="button" href="/builds/${b.id}/artifacts/${systemd_build.url.encode(a.name)}" aria-label="Download ${a.name}" download>Download</a>
+                </td>
+            </tr>
+            """?)
         }
-        return "<h2 class=\"section\">Artifacts</h2><table class=\"files\"><thead><tr><th scope=\"col\">File</th><th scope=\"col\">Size</th><td></td></tr></thead><tbody>$rows</tbody></table>"
+        return html.strict"""
+        <h2 class="section">Artifacts</h2>
+        <table class="files">
+            <thead>
+                <tr>
+                    <th scope="col">File</th>
+                    <th scope="col">Size</th>
+                    <td></td>
+                </tr>
+            </thead>
+            <tbody>
+                $rows
+            </tbody>
+        </table>
+        """?
     }
-    let missed: Vec<str> = []
-    for p in b.phases { if p.state == .NotRun { missed.push("<strong>${esc(p.name)}</strong>") } }
-    let after = if missed.is_empty() { "" } else { " Not run: ${std.text.join(missed, ", ")}." }
-    let place = if b.command.is_empty() { "<p>${esc(b.error)}$after</p>" } else { "<p>The step <strong>${esc(b.phases[b.current].name)}</strong> stopped at this command.$after</p><pre>$$ ${esc(b.command)}</pre><p>${esc(b.error)}</p>" }
+    let missed: Vec<html.Html> = []
+    for p in b.phases {
+        if p.state != .NotRun { continue }
+        let comma = if missed.is_empty() { "" } else { ", " }
+        missed.push(html.strict"$comma<strong>${p.name}</strong>"?)
+    }
+    let after = if missed.is_empty() { html.Html.empty() } else { html.strict" Not run: $missed."? }
+    let place = if b.command.is_empty() {
+        html.strict"<p>${b.error}$after</p>"?
+    } else {
+        html.strict"""
+        <p>The step <strong>${b.phases[b.current].name}</strong> stopped at this command.$after</p>
+        <pre>$$ ${b.command}</pre>
+        <p>${b.error}</p>
+        """?
+    }
     let heading = if b.state == .Cancelled { "Cancelled" } else { "What went wrong" }
-    "<h2 class=\"section\">$heading</h2>$place<p class=\"quiet\">No artifacts. They are saved only when every step succeeds.</p>"
+    html.strict"""
+    <h2 class="section">$heading</h2>
+    $place
+    <p class="quiet">No artifacts. They are saved only when every step succeeds.</p>
+    """?
 }

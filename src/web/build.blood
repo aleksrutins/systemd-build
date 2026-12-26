@@ -1,10 +1,10 @@
 namespace systemd_build.web
 
-priv fn build(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, query: str) -> Reply needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } fails { systemd_build.Failed } {
+priv fn build(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, query: str) -> Reply needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } fails { systemd_build.Failed, html.Error } {
     let step: Option<u64> = (try std.num.parse_u64(param(query, "step"))).ok()
     let filter = systemd_build.web.page.Filter { text: param(query, "q"), step, near: param(query, "near") == "on" }
     let now = std.time.wall_ns() / 1000
-    html(200, systemd_build.web.page.build_page(builds, b, systemd_build.history.History.log(b)?, systemd_build.artifact.list(b.spec, b.id), filter, now))
+    page(200, systemd_build.web.page.build_page(builds, b, systemd_build.history.History.log(b)?, systemd_build.artifact.list(b.spec, b.id), filter, now)?)
 }
 
 /// The whole log as a text file.

@@ -27,7 +27,7 @@ priv fn fake_file(text: str) -> Option<File> { if text.is_empty() { .None } else
 /// Takes jobs without an image. The command `false` fails, and only the file `made` can be copied.
 priv layer FakeSandbox: Sandbox needs { Notes } {
     fn refuses(image: Option<Image>) -> Option<str> { if image is .Some(_) { .Some("wrong unit") } else { .None } }
-    fn open(_spec: systemd_build.spec.Spec, _image: Option<Image>, checkout: Checkout) -> Room { Room { id: "", root: checkout.work.clone() } }
+    fn open(_spec: systemd_build.spec.Spec, _image: Option<Image>, checkout: Checkout, _clones: Vec<str>) -> Room { Room { id: "", root: checkout.work.clone() } }
     fn exec(_room: Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
         if command == "false" { fail systemd_build.Failed { msg: "it failed" } }
         Notes.note("exec: $shell $dir $command")

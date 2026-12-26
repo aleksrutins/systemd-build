@@ -4,18 +4,30 @@ namespace systemd_build.docker
 priv const WORKSPACE: str = "/workspace"
 
 /// Starts one idle container for the whole job, so what one step installs the next can use, and
-/// copies the workspace in, so the container never holds a mount of the host.
-priv fn start_container(run_args: Vec<str>, spec: systemd_build.spec.Spec, image: str, work: str) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+/// copies the workspace in, so the container never holds a mount of the host. The copy keeps its
+/// owner from the host, so Git is told to trust its `clones`: steps run as root, who doesn't own them.
+priv fn start_container(run_args: Vec<str>, spec: systemd_build.spec.Spec, image: str, work: str, clones: Vec<str>) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
     let argv: Vec<str> = [
         "docker", "run", "--detach", "--init", "--user=0:0", "--workdir=$WORKSPACE", "--entrypoint=sleep",
         "--log-driver=none", "--label", label(spec),
     ]
+    for a in trust_args(clones) { argv.push(a.clone()) }
     for a in run_args { argv.push(a.clone()) }
     argv.push(image.clone())
     argv.push("infinity")
     let id = systemd_build.process.capture(argv, "")?
     systemd_build.process.exec(["docker", "cp", "--quiet", "$work/.", "$id:$WORKSPACE"], "")?
     id
+}
+
+/// Arguments for `docker run` that make Git in the container trust these directories of the workspace.
+priv fn trust_args(clones: Vec<str>) -> Vec<str> {
+    let args: Vec<str> = ["--env=GIT_CONFIG_COUNT=${clones.len()}"]
+    for i in 0..clones.len() {
+        args.push("--env=GIT_CONFIG_KEY_$i=safe.directory")
+        args.push("--env=GIT_CONFIG_VALUE_$i=$WORKSPACE/${clones[i]}")
+    }
+    args
 }
 
 priv fn label(spec: systemd_build.spec.Spec) -> str { "systemd-build=${spec.text()}" }

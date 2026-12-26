@@ -1,47 +1,81 @@
+/// The web frontend's pages. Templates are `html.strict`, which escapes every value for where it is.
 namespace systemd_build.web.page
 
 /// A whole page. A `live` page refreshes the elements marked `data-refresh` while it is open.
-pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option<str>, live: bool, main: str) -> str {
-    let menu = nav(builds, current)
-    let head = if name.is_empty() { "systemd-build" } else { "${esc(name)} – systemd-build" }
-    let body = if live { "<body data-live>" } else { "<body>" }
-    """
+pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option<str>, live: bool, main: html.Html) -> html.Html fails { html.Error } {
+    let menu = nav(builds, current)?
+    let head = if name.is_empty() { "systemd-build" } else { "$name – systemd-build" }
+    let refresh = html.flag("data-live", live)
+    html.strict"""
     <!doctype html>
     <html lang="en">
     <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>$head</title>
-    <link rel="icon" href="/assets/icon.svg">
-    <link rel="stylesheet" href="/assets/style.css">
-    <script src="/assets/app.js" defer></script>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>$head</title>
+        <link rel="icon" href="/assets/icon.svg">
+        <link rel="stylesheet" href="/assets/style.css">
+        <script src="/assets/app.js" defer></script>
     </head>
-    $body
-    <details class="bar"><summary><b>systemd-build</b><span>Projects</span></summary><nav aria-label="Projects" id="menu" data-refresh>$menu</nav></details>
-    <div class="shell">
-    <div class="side"><div><b>systemd-build</b><nav aria-label="Projects" id="side" data-refresh>$menu</nav></div></div>
-    <div class="content">
-    $main
-    </div>
-    </div>
+    <body $refresh>
+        <details class="bar">
+            <summary>
+                <b>systemd-build</b>
+                <span>Projects</span>
+            </summary>
+            <nav aria-label="Projects" id="menu" data-refresh>
+                $menu
+            </nav>
+        </details>
+        <div class="shell">
+            <div class="side">
+                <div>
+                    <b>systemd-build</b>
+                    <nav aria-label="Projects" id="side" data-refresh>
+                        $menu
+                    </nav>
+                </div>
+            </div>
+            <div class="content">
+                $main
+            </div>
+        </div>
     </body>
     </html>
 
-    """
+    """?
 }
 
 /// `current` is the project being looked at, `""` on the home page, `.None` on neither.
-priv fn nav(builds: Vec<systemd_build.history.Build>, current: Option<str>) -> str {
-    let home = if current is .Some(c) && c.is_empty() { " aria-current=\"page\"" } else { "" }
-    let out = "<a href=\"/\"$home><svg class=\"icon\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M2 8.2L9 2l7 6.2V16h-5v-4.6H7V16H2z\" class=\"line\"/></svg>Home</a>"
+priv fn nav(builds: Vec<systemd_build.history.Build>, current: Option<str>) -> html.Html fails { html.Error } {
+    let home = html.attr_if("aria-current", "page", current is .Some(c) && c.is_empty())
+    let first = html.strict"""
+    <a href="/"$home>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 18 18">
+            <path d="M2 8.2L9 2l7 6.2V16h-5v-4.6H7V16H2z" class="line"/>
+        </svg>
+        Home
+    </a>
+    """?
     let all = systemd_build.history.projects(builds)
-    if all.is_empty() { return out }
-    out.push("<h2>Projects</h2><ul>")
+    if all.is_empty() { return first }
+    let items: Vec<html.Html> = []
     for b in all {
-        let here = if current is .Some(c) && c == b.spec.repo { " aria-current=\"true\"" } else { "" }
-        let name = esc(b.spec.repo)
-        out.push("<li><a href=\"${project_url(b.spec.repo)}\"$here aria-label=\"$name, ${std.text.ascii_lower_str(state_word(b.state))}\">${icon(b.state)}<span>$name</span></a></li>")
+        let here = html.attr_if("aria-current", "true", current is .Some(c) && c == b.spec.repo)
+        items.push(html.strict"""
+        <li>
+            <a href="${project_url(b.spec.repo)}"$here aria-label="${b.spec.repo}, ${std.text.ascii_lower_str(state_word(b.state))}">
+                ${icon(b.state)?}
+                <span>${b.spec.repo}</span>
+            </a>
+        </li>
+        """?)
     }
-    out.push("</ul>")
-    out
+    html.strict"""
+    $first
+    <h2>Projects</h2>
+    <ul>
+        $items
+    </ul>
+    """?
 }

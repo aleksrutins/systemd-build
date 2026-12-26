@@ -59,7 +59,7 @@ sudo PREFIX=/opt/systemd-build ./install.sh
 
 `PREFIX` can't be under `/home`, `/root`, `/run/user`, `/tmp` or `/var/tmp`, which the units can't see. If its `bin` is not in `PATH`, use the full path of `systemd-build` in hooks and commands. Units and configuration always go in `/etc`, and artifacts in `/var/lib/systemd-build`.
 
-To build it yourself, use [Blood](https://github.com/anomalyco/blood) 0.0.19 and Clang 16+, then run `install.sh` the same way:
+To build it yourself, use [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang 16+, then run `install.sh` the same way:
 
 ```sh
 BLOOD_CPU=generic blood build -o systemd-build
@@ -155,3 +155,5 @@ Each directory in `src` is a namespace, such as `systemd_build.job`:
 ## Releases
 
 Pushing a tag that starts with `v` runs CI on it, then publishes a GitHub release with the two archives it tested and their `SHA256SUMS`.
+
+`build.yml` builds the same two archives with systemd-build itself, on a machine of either architecture: Blood cross-compiles for the other one. Their tests run only in CI.

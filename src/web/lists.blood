@@ -1,19 +1,19 @@
 namespace systemd_build.web
 
-priv fn home(builds: Vec<systemd_build.history.Build>) -> Reply needs { std.sys.Fs } {
+priv fn home(builds: Vec<systemd_build.history.Build>) -> Reply needs { std.sys.Fs } fails { html.Error } {
     let shown = some(builds, 30, "", "")
-    html(200, systemd_build.web.page.home_page(builds, shown, counts_of(shown)))
+    page(200, systemd_build.web.page.home_page(builds, shown, counts_of(shown))?)
 }
 
 /// The builds of `repo`, or only those of `branch` if it isn't `""`.
-priv fn project(builds: Vec<systemd_build.history.Build>, repo: str, branch: str) -> Option<Reply> needs { std.sys.Fs } {
+priv fn project(builds: Vec<systemd_build.history.Build>, repo: str, branch: str) -> Option<Reply> needs { std.sys.Fs } fails { html.Error } {
     let all = some(builds, builds.len(), repo, "")
     let shown = some(all, 200, repo, branch)
     if shown.is_empty() { return .None }
     let branches: Vec<str> = []
     for b in all { if !branches.contains(b.spec.git_ref) { branches.push(b.spec.git_ref.clone()) } }
     branches.sort()
-    .Some(html(200, systemd_build.web.page.project_page(builds, repo, branches, branch, shown, counts_of(shown), shown.len() == 200)))
+    .Some(page(200, systemd_build.web.page.project_page(builds, repo, branches, branch, shown, counts_of(shown), shown.len() == 200)?))
 }
 
 priv fn some(builds: Vec<systemd_build.history.Build>, limit: u64, repo: str, branch: str) -> Vec<systemd_build.history.Build> {

@@ -6,8 +6,8 @@ test "escapes everything a build can name" {
         entries.push(systemd_build.history.Entry { at: 0, spec: "<i>/a&b:<i>", invocation: "i", unit: "build@<i>.service", boot: "b", notice: true, event: systemd_build.systemd.journal.read(text), text: text.clone() })
     }
     let builds = systemd_build.history.builds_of(entries, "b")
-    let html = build_page(builds, builds[0], systemd_build.history.log_of(entries, builds[0]), [systemd_build.artifact.Artifact { name: "<i>", size: 1 }], Filter { text: "<i>", step: .None, near: false }, 0)
-    assert html.contains("&lt;i&gt;") && !html.contains("<i>") && !html.contains("\"subject\"")
-    let lists = "${home_page(builds, builds, [1])}${project_page(builds, "<i>/a&b", ["<i>", "b"], "", builds, [1], true)}"
+    let page = build_page(builds, builds[0], systemd_build.history.log_of(entries, builds[0]), [systemd_build.artifact.Artifact { name: "<i>", size: 1 }], Filter { text: "<i>", step: .None, near: false }, 0)?.into_str()
+    assert page.contains("&lt;i&gt;") && !page.contains("<i>") && !page.contains("\"subject\"")
+    let lists = "${home_page(builds, builds, [1])?.as_str()}${project_page(builds, "<i>/a&b", ["<i>", "b"], "", builds, [1], true)?.as_str()}"
     assert lists.contains("/projects/%3Ci%3E/a%26b") && !lists.contains("<i>")
 }

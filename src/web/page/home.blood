@@ -1,13 +1,38 @@
 namespace systemd_build.web.page
 
-pub fn home_page(builds: Vec<systemd_build.history.Build>, shown: Vec<systemd_build.history.Build>, counts: Vec<u64>) -> str {
-    let failed = ""
+pub fn home_page(builds: Vec<systemd_build.history.Build>, shown: Vec<systemd_build.history.Build>, counts: Vec<u64>) -> html.Html fails { html.Error } {
+    let failed: Vec<html.Html> = []
     for b in systemd_build.history.projects(builds) {
-        if b.state == .Failed { failed.push("<li><a href=\"/builds/${esc(b.id)}\">${icon(b.state)}${esc(b.spec.repo)}</a></li>") }
+        if b.state != .Failed { continue }
+        failed.push(html.strict"""
+        <li>
+            <a href="/builds/${b.id}">
+                ${icon(b.state)?}
+                ${b.spec.repo}
+            </a>
+        </li>
+        """?)
     }
-    let row = if failed.is_empty() { "" } else { "<ul class=\"failing\" aria-label=\"Failed projects\">$failed</ul>" }
+    let row = if failed.is_empty() { html.Html.empty() } else {
+        html.strict"""
+        <ul class="failing" aria-label="Failed projects">
+            $failed
+        </ul>
+        """?
+    }
     let list = if shown.is_empty() {
-        "<p>Nothing has been built yet. Push to a repository that has a <code>build.yml</code>, or run <code>systemd-build submit REPO:BRANCH</code>.</p>"
-    } else { table(shown, counts, true) }
-    page("", builds, .Some(""), true, "<main id=\"main\" data-refresh>$row<h1 class=\"section\">Latest builds</h1>$list</main>")
+        html.strict"""
+        <p>
+            Nothing has been built yet. Push to a repository that has a <code>build.yml</code>,
+            or run <code>systemd-build submit REPO:BRANCH</code>.
+        </p>
+        """?
+    } else { table(shown, counts, true)? }
+    page("", builds, .Some(""), true, html.strict"""
+    <main id="main" data-refresh>
+        $row
+        <h1 class="section">Latest builds</h1>
+        $list
+    </main>
+    """?)?
 }

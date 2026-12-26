@@ -1,17 +1,56 @@
 namespace systemd_build.web.page
 
 /// `counts` holds how many artifacts are kept for each of `builds`.
-priv fn table(builds: Vec<systemd_build.history.Build>, counts: Vec<u64>, with_project: bool) -> str {
-    let project_head = if with_project { "<th scope=\"col\">Project</th>" } else { "" }
-    let out = "<div class=\"scroll\"><table><thead><tr><th scope=\"col\">Result</th>$project_head<th scope=\"col\" class=\"wide\">Commit</th><th scope=\"col\">Branch</th><th scope=\"col\">Started</th><th scope=\"col\">Took</th><th scope=\"col\">Artifacts</th></tr></thead><tbody>"
+priv fn table(builds: Vec<systemd_build.history.Build>, counts: Vec<u64>, with_project: bool) -> html.Html fails { html.Error } {
+    let project_head = if with_project {
+        html.strict"""
+        <th scope="col">Project</th>
+        """?
+    } else { html.Html.empty() }
+    let rows: Vec<html.Html> = []
     for i in 0..builds.len() {
         let b = builds[i].clone()
-        let repo = if with_project { "<td><a class=\"strong\" href=\"${project_url(b.spec.repo)}\">${esc(b.spec.repo)}</a></td>" } else { "" }
+        let repo = if with_project {
+            html.strict"""
+            <td><a class="strong" href="${project_url(b.spec.repo)}">${b.spec.repo}</a></td>
+            """?
+        } else { html.Html.empty() }
         let took = if b.state == .Running { "" } else { duration(b.end - b.start) }
         let files = if counts[i] == 0 { "" } else if counts[i] == 1 { "1 file" } else { "${counts[i]} files" }
-        let started = time(b.start, if b.state == .Running { "ago" } else { "list" })
-        out.push("<tr><td>${status(b.state)}</td>$repo<th scope=\"row\"><a href=\"/builds/${esc(b.id)}\">${esc(title(b))}</a><code>${esc(short(b.commit))}</code></th><td>${esc(b.spec.git_ref)}</td><td>$started</td><td class=\"num\">$took</td><td>$files</td></tr>")
+        let started = time(b.start, if b.state == .Running { "ago" } else { "list" })?
+        rows.push(html.strict"""
+        <tr>
+            <td>${status(b.state)?}</td>
+            $repo
+            <th scope="row">
+                <a href="/builds/${b.id}">${title(b)}</a>
+                <code>${short(b.commit)}</code>
+            </th>
+            <td>${b.spec.git_ref}</td>
+            <td>$started</td>
+            <td class="num">$took</td>
+            <td>$files</td>
+        </tr>
+        """?)
     }
-    out.push("</tbody></table></div>")
-    out
+    html.strict"""
+    <div class="scroll">
+        <table>
+            <thead>
+                <tr>
+                    <th scope="col">Result</th>
+                    $project_head
+                    <th scope="col" class="wide">Commit</th>
+                    <th scope="col">Branch</th>
+                    <th scope="col">Started</th>
+                    <th scope="col">Took</th>
+                    <th scope="col">Artifacts</th>
+                </tr>
+            </thead>
+            <tbody>
+                $rows
+            </tbody>
+        </table>
+    </div>
+    """?
 }
