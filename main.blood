@@ -3,18 +3,35 @@ namespace systemd_build
 
 priv const CONFIG: str = "/etc/systemd-build.yml"
 
-priv const USAGE: str = """
-usage:
-  systemd-build submit [--wait] REPO:REF         start a build
-  systemd-build post-receive [-b BRANCH] [-r REPO]  start builds from a Git post-receive hook
-
-used by the units:
-  systemd-build run-host REPO:REF
-  systemd-build run-docker REPO:REF
-  systemd-build cleanup REPO:REF
-  systemd-build log-end
-  systemd-build web ASSETS
-"""
+/// Builds Git repositories as systemd units.
+@derive(cli.Command)
+@cli.Command(name: "systemd-build")
+pub enum Cli {
+    @cli.Command(help: "Start a build")
+    Submit {
+        @cli.Command(help: "Wait for the build to finish")
+        wait: bool,
+        @cli.Command(positional: true, value_name: "REPO:REF")
+        spec: str,
+    },
+    @cli.Command(help: "Start builds from a Git post-receive hook")
+    PostReceive {
+        @cli.Command(short: "b", help: "Only build this branch")
+        branch: Option<str>,
+        @cli.Command(short: "r", help: "The repository's name, if it is in a subdirectory of `repos`")
+        repo: Option<str>,
+    },
+    @cli.Command(help: "Used by the units: build on the host")
+    RunHost { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by the units: build in Docker")
+    RunDocker { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by the units: remove a build's containers")
+    Cleanup { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by the units: log why a unit ended")
+    LogEnd,
+    @cli.Command(help: "Used by the units: serve one web frontend connection")
+    Web { @cli.Command(positional: true, help: "The directory of the frontend's assets") assets: str },
+}
 
 priv fn read_stdin() -> str needs { std.sys.Stdio } fails { Failed } {
     let b = std.bytes.Bytes.new()
@@ -27,61 +44,41 @@ priv fn read_stdin() -> str needs { std.sys.Stdio } fails { Failed } {
     }
 }
 
-/// Runs one command line; `false` means it wasn't one we know.
-priv fn dispatch(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { Failed } {
-    if args.is_empty() { return false }
-    if args[0] == "post-receive" {
-        let repo: Option<str> = .None
-        let branch: Option<str> = .None
-        let i: u64 = 1
-        while i + 1 < args.len() {
-            if args[i] == "-b" { branch = .Some(args[i + 1].clone()) } else if args[i] == "-r" { repo = .Some(args[i + 1].clone()) } else { return false }
-            i += 2
-        }
-        if i != args.len() { return false }
-        post_receive(read_stdin()?, repo, branch)?
-        return true
+priv fn dispatch(command: Cli) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { Failed } {
+    match command {
+        .Submit { wait, spec } => {
+            let spec = parse_spec(spec)?
+            submit(load_config(CONFIG)?, spec, wait)?
+        },
+        .PostReceive { branch, repo } => post_receive(read_stdin()?, repo, branch)?,
+        .RunHost { spec } => {
+            let spec = parse_spec(spec)?
+            build(load_config(CONFIG)?, spec, .Host)?
+        },
+        .RunDocker { spec } => {
+            let spec = parse_spec(spec)?
+            build(load_config(CONFIG)?, spec, .Docker)?
+        },
+        .Cleanup { spec } => remove_containers(parse_spec(spec)?),
+        .LogEnd => log_end(),
+        .Web { assets } => serve(assets),
     }
-    if args.len() == 1 && args[0] == "log-end" {
-        log_end()
-        return true
-    }
-    if args.len() == 2 && args[0] == "web" {
-        serve(args[1])
-        return true
-    }
-    let wait = args[0] == "submit" && args.len() == 3 && args[1] == "--wait"
-    if args.len() != 2 && !wait { return false }
-    let spec = parse_spec(args[args.len() - 1])?
-    if args[0] == "submit" {
-        submit(load_config(CONFIG)?, spec, wait)?
-    } else if args[0] == "run-host" {
-        build(load_config(CONFIG)?, spec, .Host)?
-    } else if args[0] == "run-docker" {
-        build(load_config(CONFIG)?, spec, .Docker)?
-    } else if args[0] == "cleanup" {
-        remove_containers(spec)
-    } else {
-        return false
-    }
-    true
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let args = std.os.args()
-        // In a unit, the prefix makes systemd log this as an error.
-        let prefix = if !args.is_empty() && args[0].starts_with("run-") { "<3>" } else { "" }
-        try {
-            if dispatch(args)? { 0 } else {
-                std.sys.Stdio.eprintln(USAGE)
-                2
+        cli.run_as<Cli>("", "", |command| {
+            // In a unit, the prefix makes systemd log this as an error.
+            let prefix = if command is .RunHost { .. } | .RunDocker { .. } { "<3>" } else { "" }
+            try {
+                dispatch(command)?
+                0
+            } catch {
+                Failed { msg } => {
+                    std.sys.Stdio.eprintln("${prefix}error: $msg")
+                    1
+                },
             }
-        } catch {
-            Failed { msg } => {
-                std.sys.Stdio.eprintln("${prefix}error: $msg")
-                1
-            },
-        }
+        })
     }
 }
