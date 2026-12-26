@@ -1,0 +1,10 @@
+namespace systemd_build.git
+
+priv fn clone_fresh(url: str, git_ref: str) -> systemd_build.job.Checkout needs { std.sys.Process } fails { systemd_build.Failed } {
+    let work = systemd_build.process.temp_dir()?
+    let dir = std.path.join(work, systemd_build.url.clone_dir(url))
+    systemd_build.process.exec(["git", "clone", "--recurse-submodules", "-j8", "--branch", git_ref.clone(), url.clone(), dir.clone()], work)?
+    let commit = systemd_build.process.capture(["git", "rev-parse", "HEAD"], dir)?
+    let subject = systemd_build.process.capture(["git", "log", "-1", "--format=%s"], dir)?
+    systemd_build.job.Checkout { work, dir, commit, subject }
+}

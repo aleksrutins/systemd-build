@@ -1,0 +1,25 @@
+namespace systemd_build.job
+
+/// The units that `updates` starts when every commit has the build file `text`.
+priv fn started(text: str, updates: str, repo: Option<str>, branch: Option<str>) -> Vec<str> fails { systemd_build.Failed } {
+    let lines = std.sync.Mutex.new<Vec<str>>([])
+    let taken = std.sync.Mutex.new<u64>(0)
+    let file = text.clone()
+    let commits: Vec<str> = ["c1"]
+    let result: Result<(), systemd_build.Failed> = provide { NotesInMemory(lines), FakeGit(move file, move commits, taken), FakeUnits } {
+        try post_receive(updates, repo, branch)
+    }
+    let _ = std.sync.Mutex.into_inner(move taken)
+    let out = std.sync.Mutex.into_inner(move lines)
+    if result is .Err(e) { fail systemd_build.Failed { msg: e.msg.clone() } }
+    out
+}
+
+test "starts a unit for each pushed branch" {
+    let updates = "0000 a1 refs/heads/main\na1 b2 refs/heads/x/y\nc3 0000 refs/heads/gone\n0000 d4 refs/tags/v1\n"
+    let both: Vec<str> = ["start: app:main false false", "start: app:x/y false false"]
+    assert started("steps: []", updates, .None, .None)? == both
+    let one: Vec<str> = ["start: org/app:main true false"]
+    assert started("image: x\nsteps: []", updates, .Some("org/app"), .Some("main"))? == one
+    assert started("", updates, .None, .None)?.is_empty()
+}

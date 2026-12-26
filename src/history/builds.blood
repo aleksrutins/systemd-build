@@ -1,0 +1,47 @@
+namespace systemd_build.history
+
+priv fn starts_build(e: Entry) -> bool { e.event is .Some(.Cloning { .. }) }
+
+priv fn new_build(e: Entry, n: u64) -> Option<Build> {
+    let spec = try { systemd_build.spec.parse(e.spec)? } catch { systemd_build.Failed { .. } => return .None }
+    .Some(Build {
+        id: "${e.invocation}-$n", invocation: e.invocation.clone(), spec, unit: e.unit.clone(), boot: e.boot.clone(),
+        image: "", commit: "", subject: "", state: .Running, start: e.at, end: e.at,
+        phases: [Phase { name: "Clone", start: e.at, end: e.at, state: .Running, is_step: false }],
+        current: 0, command: "", error: "", artifacts: 0,
+    })
+}
+
+/// Every build in `entries`, newest first. `boot` is the current boot: a build from an earlier one
+/// that never ended was cut off with the machine.
+pub fn builds_of(entries: Vec<Entry>, boot: str) -> Vec<Build> {
+    let builds: Vec<Build> = []
+    // By unit, which runs one build at a time. The journal can lack the invocation of a line whose
+    // process ended before it was read.
+    let latest: Map<str, u64> = Map.new()
+    let counts: Map<str, u64> = Map.new()
+    for e in entries {
+        if starts_build(e) {
+            let n = counts.lookup(e.invocation) ?? 0
+            counts.insert(e.invocation.clone(), n + 1)
+            if new_build(e, n) is .Some(b) {
+                builds.push(b)
+                latest.insert(e.unit.clone(), builds.len() - 1)
+            }
+        } else if latest.lookup(e.unit) is .Some(i) {
+            let _ = apply(mut builds[i], e)
+        }
+    }
+    let out: Vec<Build> = []
+    for i in 0..builds.len() {
+        let b = builds[builds.len() - 1 - i].clone()
+        if b.state == .Running && b.boot != boot {
+            let end = b.end
+            close_phase(mut b, end, .Failed)
+            b.state = .Cancelled
+            b.error = "The machine stopped during this build."
+        }
+        out.push(b)
+    }
+    out
+}

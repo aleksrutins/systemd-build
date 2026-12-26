@@ -1,0 +1,31 @@
+namespace systemd_build.systemd.journal
+
+/// The history, as far back as the journal goes.
+pub layer Journalctl: systemd_build.history.History needs { std.sys.Process, std.sys.Fs } {
+    fn builds() -> Vec<systemd_build.history.Build> fails { systemd_build.Failed } {
+        // Events alone are enough to tell what was built and how it went.
+        systemd_build.history.builds_of(query(["--priority=notice"])?, boot())
+    }
+
+    fn log(b: systemd_build.history.Build) -> Vec<systemd_build.history.LogLine> fails { systemd_build.Failed } {
+        let filters: Vec<str> = ["_SYSTEMD_UNIT=${b.unit}", "--since=@${b.start / 1_000_000}"]
+        if b.state != .Running { filters.push("--until=@${b.end / 1_000_000 + 2}") }
+        systemd_build.history.log_of(query(filters)?, b)
+    }
+}
+
+/// The current boot, as the journal writes it.
+priv fn boot() -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "").trim().replace("-", "") }
+
+priv fn query(filters: [str]) -> Vec<systemd_build.history.Entry> needs { std.sys.Process } fails { systemd_build.Failed } {
+    let cmd = std.sys.command("journalctl")
+    for a in ["--output=json", "--all", "--quiet", "--no-pager", "--output-fields=MESSAGE,PRIORITY,SYSTEMD_BUILD,_SYSTEMD_UNIT,_SYSTEMD_INVOCATION_ID,_BOOT_ID", "--identifier=systemd-build"] { std.sys.arg(mut cmd, a) }
+    for a in filters { std.sys.arg(mut cmd, a) }
+    let out = try { std.sys.run_bytes(cmd, 1_073_741_824)? } catch {
+        std.sys.IoError { kind, .. } => fail systemd_build.Failed { msg: "can't read the journal: $kind" },
+    }
+    if !(out.status is .Code { code } && code == 0) && out.stdout.is_empty() && !out.stderr.is_empty() {
+        fail systemd_build.Failed { msg: "can't read the journal: ${std.text.from_utf8_lossy(out.stderr).trim()}" }
+    }
+    parse_entries(out.stdout)
+}

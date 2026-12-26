@@ -1,0 +1,31 @@
+namespace systemd_build.history
+
+pub struct LogLine {
+    pub at: i64,
+    pub phase: u64,
+    pub notice: bool,
+    /// Says why the build failed.
+    pub failure: bool,
+    pub text: str,
+}
+
+/// The lines of `b` out of its unit's `entries`, each with its phase.
+pub fn log_of(entries: Vec<Entry>, b: Build) -> Vec<LogLine> {
+    let out: Vec<LogLine> = []
+    // Follows the build from its start again, for the phase at each line.
+    let build: Vec<Build> = []
+    for e in entries {
+        if e.at < b.start || e.unit != b.unit { continue }
+        let phase: u64 = 0
+        if starts_build(e) {
+            if !build.is_empty() { break }
+            let .Some(new) = new_build(e, 0) else { break }
+            build.push(new)
+        } else {
+            if build.is_empty() { continue }
+            phase = apply(mut build[0], e)
+        }
+        out.push(LogLine { at: e.at, phase, notice: e.notice, failure: e.event is .Some(.Error { .. }) || e.event is .Some(.Ended { .. }), text: e.text.clone() })
+    }
+    out
+}

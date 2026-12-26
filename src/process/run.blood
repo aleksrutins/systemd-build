@@ -1,0 +1,29 @@
+/// Child processes. Their output goes straight to ours, which is the journal in a unit.
+namespace systemd_build.process
+
+priv fn run(argv: [str], cwd: str, stdout: std.sys.Stream) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    let cmd = std.sys.command(argv[0])
+    for a in argv[1..argv.len()] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, cwd)
+    cmd.stdout = stdout.clone()
+    cmd.stderr = .Inherit
+    let out = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind, .. } => fail systemd_build.Failed { msg: "can't start ${argv[0]}: $kind" },
+    }
+    match out.status {
+        .Code { code } if code == 0 => out.stdout.trim(),
+        .Code { code } => fail systemd_build.Failed { msg: "${argv[0]} exited with status $code" },
+        .Signal { number } => fail systemd_build.Failed { msg: "${argv[0]} was killed by signal $number" },
+        .Unknown => fail systemd_build.Failed { msg: "${argv[0]} ended abnormally" },
+    }
+}
+
+/// Runs `argv` in `cwd`, or in our own directory if that is `""`.
+pub fn exec(argv: [str], cwd: str) needs { std.sys.Process } fails { systemd_build.Failed } {
+    let _ = run(argv, cwd, .Inherit)?
+}
+
+/// Like `exec`, but answers what the command prints, trimmed.
+pub fn capture(argv: [str], cwd: str) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    run(argv, cwd, .Capture)?
+}

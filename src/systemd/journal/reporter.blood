@@ -1,0 +1,12 @@
+namespace systemd_build.systemd.journal
+
+/// Logs events through the unit's stderr. systemd reads the `<5>` prefix as the priority "notice"
+/// and `<3>` as "error"; what the build's own commands print is "info", so the two aren't confused
+/// by accident. A command can still print the prefix itself, and so misreport its own build, but no
+/// other: systemd records the unit.
+pub layer Stderr: systemd_build.event.Reporter needs { std.sys.Stdio } {
+    fn report(event: systemd_build.event.Event) {
+        let level = if event is .Error { .. } { "<3>" } else { "<5>" }
+        std.sys.Stdio.eprintln("$level${write(event)}")
+    }
+}

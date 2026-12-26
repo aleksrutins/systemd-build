@@ -1,0 +1,14 @@
+namespace systemd_build.url
+
+test "names a clone's directory as git does" {
+    assert clone_dir("https://h/cid.git") == "cid"
+    assert clone_dir("https://h/org/cid/") == "cid"
+    assert clone_dir("git@h:cid.git") == "cid"
+    assert clone_dir("/var/tmp/x/cid") == "cid"
+}
+
+test "tells local repositories from remote ones" {
+    assert local_path("/srv/git/app.git") == .Some("/srv/git/app.git")
+    assert local_path("file:///srv/git/app.git") == .Some("/srv/git/app.git")
+    for url in ["https://h/app.git", "git@h:app.git", "file://h/app.git"] { assert local_path(url) is .None }
+}

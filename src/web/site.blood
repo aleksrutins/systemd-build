@@ -1,0 +1,43 @@
+namespace systemd_build.web
+
+/// Answers requests. The content of an artifact is left in `download` for `serve` to send, so that
+/// it is never held in memory.
+priv layer Site(assets: str, download: view std.sync.Mutex<Option<Download>>): http.ConnHandler needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } {
+    fn check_head(head: http.RequestHead, _rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        if head.method is .Get || head.method is .Head { return true }
+        http.write_response(mut tx, http.Response.wrong_method("GET, HEAD"), date, true, .Full)
+        false
+    }
+
+    fn handle(req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let bodiless = req.head.method is .Head
+        let mode: http.BodyMode = if bodiless { .HeadOnly } else { .Full }
+        let whole = match respond(assets, http.path(rx, req.head), http.query_text(rx, req.head)) {
+            .Whole(response) => response,
+            .File { path, name } => match (try systemd_build.artifact.open(path)) {
+                .Ok(file) => {
+                    let (fd, size) = move file
+                    let r = http.begin_response(mut tx, 200, date)
+                    let _ = http.push_header(mut tx, r, "Content-Type", "application/octet-stream")
+                    let _ = http.push_header(mut tx, r, "Content-Length", "$size")
+                    let _ = http.push_header(mut tx, r, "Cache-Control", "no-store")
+                    let _ = http.push_header(mut tx, r, "Content-Disposition", attachment(name))
+                    let _ = http.push_header(mut tx, r, "X-Content-Type-Options", "nosniff")
+                    let _ = http.push_header(mut tx, r, "Referrer-Policy", "same-origin")
+                    // The package can't see the content, so it ends the connection after this answer.
+                    if close || !bodiless { let _ = http.push_header(mut tx, r, "Connection", "close") }
+                    http.finish_headers(mut tx, move r)
+                    if bodiless {
+                        std.sys.Fs.close_quiet(move fd)
+                        return
+                    }
+                    let file = Download { fd: std.os.into_raw(move fd), size }
+                    download.with(|mut d| { d = .Some(file) })
+                    return
+                },
+                .Err(_) => http.Response.status(404),
+            },
+        }
+        http.write_response(mut tx, whole.with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "same-origin"), date, close, mode)
+    }
+}

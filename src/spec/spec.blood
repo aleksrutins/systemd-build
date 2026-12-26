@@ -1,0 +1,23 @@
+/// What to build, as `repo:ref`.
+namespace systemd_build.spec
+
+pub struct Spec { pub repo: str, pub git_ref: str }
+
+/// The spec as `parse` reads it.
+pub fn Spec.text(spec: Spec) -> str { "${spec.repo}:${spec.git_ref}" }
+
+/// Splits `repo:ref` at the first colon. A repository is only ever a name under `Config.repos`,
+/// so a spec can't point a build at somewhere else.
+pub fn parse(spec: str) -> Spec fails { systemd_build.Failed } {
+    let colon = spec.find(":") ?? fail systemd_build.Failed { msg: "`$spec` is not repo:ref" }
+    let git_ref: view str = spec[colon + 1..spec.len()]
+    let repo: view str = spec[0..colon]
+    let name = systemd_build.url.without_git(repo.to_owned())
+    for part in name.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.starts_with("-") {
+            fail systemd_build.Failed { msg: "`$name` is not a repository name" }
+        }
+    }
+    if git_ref.is_empty() || git_ref.starts_with("-") { fail systemd_build.Failed { msg: "`$git_ref` is not a ref" } }
+    Spec { repo: name, git_ref: git_ref.to_owned() }
+}

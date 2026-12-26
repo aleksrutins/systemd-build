@@ -1,0 +1,16 @@
+namespace systemd_build.job
+
+/// Starts a build for each branch in `updates`, the lines Git feeds a post-receive hook.
+pub fn post_receive(updates: str, repo: Option<str>, branch: Option<str>) needs { Git, Units } fails { systemd_build.Failed } {
+    let name = repo ?? systemd_build.url.clone_dir(Git.current()?)
+    for update in updates.lines() {
+        let words = update.split(" ")
+        if words.len() != 3 || !words[2].starts_with("refs/heads/") { continue }
+        let pushed: view str = words[2][11..words[2].len()]
+        if branch is .Some(only) && only != pushed { continue }
+        if words[1].replace("0", "").is_empty() { continue } // the branch was deleted
+        if load("", words[1])? is .Some(job) {
+            Units.start(systemd_build.spec.parse("$name:$pushed")?, job.image is .Some(_), false)?
+        }
+    }
+}

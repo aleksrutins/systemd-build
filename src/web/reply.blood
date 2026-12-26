@@ -1,0 +1,16 @@
+namespace systemd_build.web
+
+pub enum Reply {
+    Whole(http.Response),
+    /// A file inside a directory that builds can write to, so no part of it is trusted.
+    File { path: str, name: str },
+}
+
+priv fn html(status: u16, page: str) -> Reply {
+    .Whole(http.Response.text(status, page.clone())
+        .with_content_type("text/html; charset=utf-8")
+        .with_header("Cache-Control", "no-store")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"))
+}
+
+priv fn attachment(name: str) -> str { "attachment; filename*=UTF-8''${systemd_build.url.encode(name)}" }

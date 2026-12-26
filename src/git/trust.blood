@@ -1,0 +1,23 @@
+namespace systemd_build.git
+
+/// Lets Git read `url` if it is a local repository under `repos`, which another user owns. Git
+/// matches exact paths (`/*` needs 2.46), so each repository is listed. Older versions compare them as
+/// written, so they aren't resolved here. `env` goes before `git`.
+priv fn trust_local(repos: str, url: str, env: [str]) needs { std.sys.Process } fails { systemd_build.Failed } {
+    let .Some(base) = systemd_build.url.local_path(repos) else { return }
+    let .Some(path) = systemd_build.url.local_path(url) else { return }
+    // Without following links, so `..` can't lead outside but a linked repository still counts.
+    let root = systemd_build.process.capture(["realpath", "-ms", "--", base], "")?
+    if !systemd_build.process.capture(["realpath", "-ms", "--", path.clone()], "")?.starts_with("$root/") { return }
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let paths: Vec<str> = [path.clone()]
+    // Git also finds `app.git` when asked for `app`.
+    if !path.ends_with(".git") { paths.push("$path.git") }
+    for p in paths {
+        let argv: Vec<str> = []
+        for e in env { argv.push(e.clone()) }
+        for a in ["git", "config", "--global", "--add", "safe.directory"] { argv.push(a.clone()) }
+        argv.push(p.clone())
+        systemd_build.process.exec(argv, "")?
+    }
+}

@@ -1,0 +1,28 @@
+namespace systemd_build.job
+
+/// A fresh clone, alone in the directory `work`.
+pub struct Checkout {
+    pub work: str,
+    pub dir: str,
+    pub commit: str,
+    pub subject: str,
+}
+
+pub struct File { pub name: str, pub text: str }
+
+pub service Git {
+    /// Lets later operations read `url` if it is a local repository under `repos`.
+    fn trust(repos: str, url: str) fails { systemd_build.Failed };
+    /// Clones the newest commit of `git_ref` into a new directory.
+    fn checkout(url: str, git_ref: str) -> Checkout fails { systemd_build.Failed };
+    /// Clones `url` into a directory of its own under `work`.
+    fn clone_into(work: str, url: str) fails { systemd_build.Failed };
+    /// The commit `branch` is at now; `""` when that can't be told.
+    fn tip(url: str, branch: str) -> str;
+    /// The first of the files `names` that commit `rev` has, in the repository at `dir`.
+    fn read(dir: str, rev: str, names: Vec<str>) -> Option<File> fails { systemd_build.Failed };
+    /// Like `read`, for a repository that isn't cloned. Leaves nothing behind.
+    fn read_remote(repos: str, url: str, git_ref: str, names: Vec<str>) -> Option<File> fails { systemd_build.Failed };
+    /// The repository a hook runs in.
+    fn current() -> str fails { systemd_build.Failed };
+}

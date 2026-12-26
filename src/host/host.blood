@@ -1,0 +1,23 @@
+/// Running a job right here, in the unit itself.
+namespace systemd_build.host
+
+pub layer Host: systemd_build.job.Sandbox needs { std.sys.Process } {
+    fn refuses(image: Option<systemd_build.job.Image>) -> Option<str> {
+        if image is .Some(_) { .Some("this job has an image: start it as build-docker@") } else { .None }
+    }
+
+    fn open(_spec: systemd_build.spec.Spec, _image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout) -> systemd_build.job.Room {
+        systemd_build.job.Room { id: "", root: checkout.work.clone() }
+    }
+
+    fn exec(_room: systemd_build.job.Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
+        systemd_build.process.exec([shell.clone(), "-c", command.clone()], dir)?
+    }
+
+    fn copy_out(_room: systemd_build.job.Room, from: str, to: str) fails { systemd_build.Failed } {
+        systemd_build.process.exec(["cp", "--", from.clone(), to.clone()], "")?
+    }
+
+    /// systemd deletes the workspace with the unit's private `/var/tmp`.
+    fn close(_spec: systemd_build.spec.Spec) {}
+}

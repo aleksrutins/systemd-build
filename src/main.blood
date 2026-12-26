@@ -1,0 +1,8 @@
+/// `systemd-build`: builds Git repositories as systemd units.
+namespace systemd_build
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Live } {
+        cli.run_as<systemd_build.cli.Command>("", "", |command| systemd_build.cli.run(command))
+    }
+}

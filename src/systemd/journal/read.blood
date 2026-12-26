@@ -1,0 +1,40 @@
+namespace systemd_build.systemd.journal
+
+/// The event `line` stands for. Those that only inform the reader of the log are `.None`, like
+/// any other line.
+pub fn read(line: str) -> Option<systemd_build.event.Event> {
+    if after(line, "==> step ") is .Some(rest) { return .Some(read_step(rest)) }
+    if after(line, "$$ ") is .Some(text) { return .Some(.Command { text }) }
+    if after(line, "error: ") is .Some(msg) { return .Some(.Error { msg }) }
+    if after(line, "==> cloning ") is .Some(spec) { return .Some(.Cloning { spec }) }
+    if after(line, "==> building ") is .Some(rest) {
+        let words = rest.split(" ")
+        let commit = words[words.len() - 1].clone()
+        return .Some(.Building { spec: before(rest, " at $commit") ?? "", commit })
+    }
+    if after(line, "==> commit ") is .Some(subject) { return .Some(.Commit { subject }) }
+    if after(line, "==> image ") is .Some(name) { return .Some(.Image { name }) }
+    if line == "==> saving artifacts" { return .Some(.SavingArtifacts) }
+    if after(line, "==> artifact ") is .Some(name) { return .Some(.Artifact { name }) }
+    if line == "==> finished" { return .Some(.Finished) }
+    if after(line, "==> ended: ") is .Some(result) { return .Some(.Ended { result }) }
+    .None
+}
+
+priv fn read_step(rest: str) -> systemd_build.event.Event {
+    let skipped = rest.find(SKIPPED) ?? 0
+    if skipped > 0 {
+        let only = rest[skipped + SKIPPED.len()..rest.len()].clone()
+        return .StepSkipped { name: rest[0..skipped].clone(), only: before(only, ")") ?? only.clone() }
+    }
+    if before(rest, NOT_RUN) is .Some(name) { return .StepNotRun { name } }
+    .Step { name: rest.clone() }
+}
+
+priv fn after(text: str, prefix: str) -> Option<str> {
+    if text.starts_with(prefix) { .Some(text[prefix.len()..text.len()].clone()) } else { .None }
+}
+
+priv fn before(text: str, suffix: str) -> Option<str> {
+    if text.ends_with(suffix) { .Some(text[0..text.len() - suffix.len()].clone()) } else { .None }
+}

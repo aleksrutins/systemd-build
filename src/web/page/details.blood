@@ -1,0 +1,14 @@
+namespace systemd_build.web.page
+
+/// The command that shows the build's log in a terminal.
+priv fn terminal(b: systemd_build.history.Build) -> str {
+    let until = if b.state == .Running { "" } else { " --until @${b.end / 1_000_000 + 1}" }
+    let spec = b.spec.text().replace("'", "'\\''")
+    "journalctl --since @${b.start / 1_000_000}$until SYSTEMD_BUILD='$spec'"
+}
+
+priv fn details(b: systemd_build.history.Build) -> str {
+    let runs = if b.unit.starts_with("build-docker@") { if b.image.is_empty() { "Docker" } else { "Docker, ${esc(b.image)}" } } else { "This machine, no image" }
+    let commit = if b.commit.is_empty() { "" } else { "<div><dt>Commit</dt><dd><code title=\"${esc(b.commit)}\">${esc(short(b.commit))}</code></dd></div>" }
+    "<h2 class=\"section\">Details</h2><dl>$commit<div><dt>Branch</dt><dd>${esc(b.spec.git_ref)}</dd></div><div><dt>Runs in</dt><dd>$runs</dd></div><div><dt>Unit</dt><dd><code>${esc(b.unit)}</code></dd></div><div><dt>Terminal</dt><dd><code>${esc(terminal(b))}</code></dd></div></dl>"
+}

@@ -1,0 +1,6 @@
+/// The web frontend's pages. Every value from a build goes through `esc` before it is HTML.
+namespace systemd_build.web.page
+
+pub fn esc(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}

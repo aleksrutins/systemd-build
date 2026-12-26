@@ -1,0 +1,13 @@
+namespace systemd_build.job
+
+/// Where artifacts are kept. They are collected in a stage, then published all at once.
+pub service Artifacts {
+    /// A new, empty directory for the artifacts of build `id`.
+    fn stage(spec: systemd_build.spec.Spec, id: str) -> str fails { systemd_build.Failed };
+    /// Whether `path` in a stage is a file.
+    fn has(path: str) -> bool;
+    fn drop_file(path: str) fails { systemd_build.Failed };
+    fn publish(spec: systemd_build.spec.Spec, id: str, stage: str) fails { systemd_build.Failed };
+    /// Deletes a stage, if it wasn't published.
+    fn discard(stage: str);
+}

@@ -1,0 +1,48 @@
+namespace systemd_build.systemd.journal
+
+/// Parses `journalctl --output=json`.
+pub fn parse_entries(json: [u8]) -> Vec<systemd_build.history.Entry> {
+    let out: Vec<systemd_build.history.Entry> = []
+    let docs = std.json.Cursor.new(json)
+    // A line that can't be read is left out; one bad entry shouldn't hide every build.
+    while (try docs.next_doc()) is .Ok(.Some(doc)) {
+        if (try parse_entry(doc)) is .Ok(.Some(entry)) { out.push(entry) }
+    }
+    out
+}
+
+priv fn parse_entry(doc: std.json.Cursor) -> Option<systemd_build.history.Entry> fails { std.json.Bad } {
+    let unit = text_field(doc, "_SYSTEMD_UNIT")?
+    // Anyone can log as "systemd-build", but only systemd sets fields that start with "_".
+    if !unit.starts_with("build@") && !unit.starts_with("build-docker@") { return .None }
+    let notice = (std.num.parse_u64(text_field(doc, "PRIORITY")?) ?? 6) < 6
+    let text = plain(text_field(doc, "MESSAGE")?)
+    .Some(systemd_build.history.Entry {
+        at: std.num.parse_i64(text_field(doc, "__REALTIME_TIMESTAMP")?) ?? 0,
+        spec: text_field(doc, "SYSTEMD_BUILD")?,
+        invocation: text_field(doc, "_SYSTEMD_INVOCATION_ID")?,
+        unit,
+        boot: text_field(doc, "_BOOT_ID")?,
+        notice,
+        event: if notice { read(text) } else { .None },
+        text,
+    })
+}
+
+/// A field's text. journalctl writes a value with control characters as an array of bytes.
+priv fn text_field(doc: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    let .Some(value) = doc.opt_field(name)? else { return "" }
+    match value.kind()? {
+        .Str => value.as_str()?,
+        .Array => {
+            let bytes: Vec<u8> = []
+            let items = value
+            while items.next_elem()? is .Some(item) {
+                if !(item.kind()? is .Number) { break }
+                bytes.push((item.as_u64()? % 256).to_u8())
+            }
+            std.text.from_utf8_lossy(bytes)
+        },
+        _ => "",
+    }
+}

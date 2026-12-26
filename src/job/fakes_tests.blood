@@ -1,0 +1,55 @@
+namespace systemd_build.job
+
+/// Notes everything that is done through a service, in order, as `what: details`.
+priv service Notes { fn note(line: str); }
+
+priv layer NotesInMemory(lines: view std.sync.Mutex<Vec<str>>): Notes {
+    fn note(line: str) { lines.with(|mut l| l.push(line.clone())) }
+}
+
+/// A repository whose build file is `text` at every commit. Each checkout finds the next of
+/// `commits`, and the branch is always at the last one.
+priv layer FakeGit(move text: str, move commits: Vec<str>, taken: view std.sync.Mutex<u64>): Git needs { Notes } {
+    fn trust(_repos: str, url: str) { Notes.note("trust: $url") }
+    fn checkout(_url: str, _git_ref: str) -> Checkout {
+        let n = taken.with(|mut t| { t += 1; t - 1 })
+        Checkout { work: "/w", dir: "/w/app", commit: commits[n].clone(), subject: "Subject" }
+    }
+    fn clone_into(work: str, url: str) { Notes.note("clone: $url in $work") }
+    fn tip(_url: str, _branch: str) -> str { "${commits[commits.len() - 1]}\trefs/heads/main" }
+    fn read(_dir: str, _rev: str, _names: Vec<str>) -> Option<File> { fake_file(text) }
+    fn read_remote(_repos: str, _url: str, _git_ref: str, _names: Vec<str>) -> Option<File> { fake_file(text) }
+    fn current() -> str { "/srv/git/app.git" }
+}
+
+priv fn fake_file(text: str) -> Option<File> { if text.is_empty() { .None } else { .Some(File { name: "build.yml", text: text.clone() }) } }
+
+/// Takes jobs without an image. The command `false` fails, and only the file `made` can be copied.
+priv layer FakeSandbox: Sandbox needs { Notes } {
+    fn refuses(image: Option<Image>) -> Option<str> { if image is .Some(_) { .Some("wrong unit") } else { .None } }
+    fn open(_spec: systemd_build.spec.Spec, _image: Option<Image>, checkout: Checkout) -> Room { Room { id: "", root: checkout.work.clone() } }
+    fn exec(_room: Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
+        if command == "false" { fail systemd_build.Failed { msg: "it failed" } }
+        Notes.note("exec: $shell $dir $command")
+    }
+    fn copy_out(_room: Room, from: str, _to: str) fails { systemd_build.Failed } {
+        if !from.ends_with("/made") { fail systemd_build.Failed { msg: "no such file" } }
+    }
+    fn close(_spec: systemd_build.spec.Spec) { Notes.note("close") }
+}
+
+priv layer FakeArtifacts: Artifacts needs { Notes } {
+    fn stage(_spec: systemd_build.spec.Spec, id: str) -> str { "/stage/$id" }
+    fn has(_path: str) -> bool { true }
+    fn drop_file(_path: str) {}
+    fn publish(_spec: systemd_build.spec.Spec, id: str, _stage: str) { Notes.note("publish: $id") }
+    fn discard(stage: str) { Notes.note("discard: $stage") }
+}
+
+priv layer FakeUnits: Units needs { Notes } {
+    fn start(spec: systemd_build.spec.Spec, docker: bool, wait: bool) { Notes.note("start: ${spec.text()} $docker $wait") }
+}
+
+priv layer FakeReporter: systemd_build.event.Reporter needs { Notes } {
+    fn report(event: systemd_build.event.Event) { Notes.note(systemd_build.systemd.journal.write(event)) }
+}

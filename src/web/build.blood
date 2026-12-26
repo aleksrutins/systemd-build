@@ -1,0 +1,32 @@
+namespace systemd_build.web
+
+priv fn build(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, query: str) -> Reply needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } fails { systemd_build.Failed } {
+    let step: Option<u64> = (try std.num.parse_u64(param(query, "step"))).ok()
+    let filter = systemd_build.web.page.Filter { text: param(query, "q"), step, near: param(query, "near") == "on" }
+    let now = std.time.wall_ns() / 1000
+    html(200, systemd_build.web.page.build_page(builds, b, systemd_build.history.History.log(b)?, systemd_build.artifact.list(b.spec, b.id), filter, now))
+}
+
+/// The whole log as a text file.
+priv fn log(b: systemd_build.history.Build) -> Reply needs { systemd_build.history.History } fails { systemd_build.Failed } {
+    let text = std.bytes.Bytes.new()
+    for line in systemd_build.history.History.log(b)? {
+        text.push_str(line.text)
+        text.push_byte('\n')
+    }
+    .Whole(http.Response.bytes(200, std.bytes.Bytes.into_vec(move text)).with_content_type("text/plain; charset=utf-8").with_header("Cache-Control", "no-store").with_header("Content-Disposition", attachment(log_name(b))))
+}
+
+/// A name for a downloaded log, such as `site-main-4f2c9a1.log`.
+priv fn log_name(b: systemd_build.history.Build) -> str {
+    let commit = if b.commit.len() > 7 { "-${b.commit[0..7]}" } else { "" }
+    "${b.spec.repo}-${b.spec.git_ref}$commit.log".replace("/", "-")
+}
+
+priv fn artifact(b: systemd_build.history.Build, name: str) -> Option<Reply> needs { std.sys.Fs } {
+    for a in systemd_build.artifact.list(b.spec, b.id) {
+        // Only a name from the listing is ever opened.
+        if a.name == name { return .Some(.File { path: systemd_build.artifact.path_of(b.spec, b.id, name), name: name.clone() }) }
+    }
+    .None
+}

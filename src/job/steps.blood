@@ -1,0 +1,30 @@
+namespace systemd_build.job
+
+/// Runs the steps in order; answers whether any was skipped for this branch.
+priv fn run_steps(job: Job, branch: str, room: Room) -> bool needs { Sandbox, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    let skipped = false
+    for i in 0..job.steps.len() {
+        if job.steps[i].branch is .Some(only) && only != branch {
+            systemd_build.event.Reporter.report(.StepSkipped { name: job.steps[i].name.clone(), only: only.clone() })
+            skipped = true
+            continue
+        }
+        try { run_step(job.steps[i], room)? } catch {
+            systemd_build.Failed { msg } => {
+                for rest in job.steps[i + 1..job.steps.len()] { systemd_build.event.Reporter.report(.StepNotRun { name: rest.name.clone() }) }
+                fail systemd_build.Failed { msg }
+            },
+        }
+    }
+    skipped
+}
+
+priv fn run_step(step: Step, room: Room) needs { Sandbox, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    systemd_build.event.Reporter.report(.Step { name: step.name.clone() })
+    let shell = step.shell ?? "sh"
+    let dir = if step.dir is .Some(d) { std.path.join(room.root, d) } else { room.root.clone() }
+    for command in step.commands {
+        systemd_build.event.Reporter.report(.Command { text: command.clone() })
+        Sandbox.exec(room, shell, dir, command)?
+    }
+}

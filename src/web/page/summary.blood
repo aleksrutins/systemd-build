@@ -1,0 +1,14 @@
+namespace systemd_build.web.page
+
+priv fn summary(b: systemd_build.history.Build, now: i64) -> str {
+    let at = time(b.start, "sentence")
+    let took = duration(b.end - b.start)
+    let phase = b.phases[b.current].clone()
+    let place = if phase.is_step { " in the step ${esc(phase.name)}" } else if phase.name == "Clone" { " while cloning" } else if phase.name == "Image" { " while preparing the image" } else { " while saving artifacts" }
+    match b.state {
+        .Succeeded => "Succeeded in $took, $at.",
+        .Failed => "Failed$place after $took, $at.",
+        .Cancelled => "Cancelled$place after $took, $at.",
+        .Running => if phase.is_step { "Running the step ${esc(phase.name)}. Started ${duration(now - b.start)} ago." } else { "Running. Started ${duration(now - b.start)} ago." },
+    }
+}

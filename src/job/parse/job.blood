@@ -1,0 +1,20 @@
+/// The build file: `cid`'s `BuildJob` schema plus an optional `image`.
+namespace systemd_build.job
+
+pub fn parse(text: str) -> Job fails { systemd_build.Failed } {
+    let doc = systemd_build.document.parse(text)?
+    let root = systemd_build.document.root_map(doc, "build file", ["image", "sources", "steps", "artifacts"])?
+    let steps: Vec<Step> = []
+    for id in systemd_build.document.items(doc, root, "steps")? {
+        systemd_build.document.check_map(doc, id, "step", ["name", "dir", "shell", "branch", "commands"])?
+        let .Some(name) = systemd_build.document.opt_str(doc, id, "name")? else { fail systemd_build.Failed { msg: "every step needs a `name`" } }
+        steps.push(Step {
+            name,
+            dir: systemd_build.document.opt_str(doc, id, "dir")?,
+            shell: systemd_build.document.opt_str(doc, id, "shell")?,
+            branch: systemd_build.document.opt_str(doc, id, "branch")?,
+            commands: systemd_build.document.strings(doc, id, "commands")?,
+        })
+    }
+    Job { image: parse_image(doc, root)?, sources: systemd_build.document.strings(doc, root, "sources")?, steps, artifacts: parse_artifacts(doc, root)? }
+}

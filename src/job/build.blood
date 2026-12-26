@@ -1,0 +1,33 @@
+namespace systemd_build.job
+
+/// Builds the newest commit of `spec`, then again if the branch moved meanwhile: systemd ignores
+/// a start request for a unit that is already running, so nothing else would build that push.
+/// `invocation` names this start of the unit, and with a number each of its builds.
+pub fn build(repos: str, spec: systemd_build.spec.Spec, invocation: str) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    let url = repo_url(repos, spec)
+    Git.trust(repos, url)?
+    let n: u64 = 0
+    loop {
+        systemd_build.event.Reporter.report(.Cloning { spec: spec.text() })
+        let checkout = Git.checkout(url, spec.git_ref)?
+        systemd_build.event.Reporter.report(.Building { spec: spec.text(), commit: checkout.commit.clone() })
+        systemd_build.event.Reporter.report(.Commit { subject: checkout.subject.clone() })
+        let result: Result<(), systemd_build.Failed> = try {
+            .Ok(build_checkout(repos, spec, "$invocation-$n", n == 0, checkout)?)
+        } catch {
+            systemd_build.Failed { msg } => .Err(systemd_build.Failed { msg }),
+        }
+        let head = Git.tip(url, spec.git_ref)
+        let moved = !head.is_empty() && !head.starts_with(checkout.commit)
+        if result is .Err(e) {
+            // The caller reports the last failure.
+            if !moved { fail systemd_build.Failed { msg: e.msg.clone() } }
+            systemd_build.event.Reporter.report(.Error { msg: e.msg.clone() })
+        } else {
+            systemd_build.event.Reporter.report(.Finished)
+        }
+        if !moved { return }
+        systemd_build.event.Reporter.report(.Moved { branch: spec.git_ref.clone() })
+        n += 1
+    }
+}

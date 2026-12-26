@@ -1,0 +1,12 @@
+/// What systemd tells the unit we run in, through its environment.
+namespace systemd_build.systemd.unit
+
+/// This start of the unit.
+pub fn invocation() -> str needs { std.sys.Env } { std.sys.Env.var("INVOCATION_ID") ?? "manual" }
+
+/// Why the unit ended, if the build itself couldn't say so: systemd killed it, or it crashed.
+pub fn unexplained_end() -> Option<str> needs { std.sys.Env } {
+    let result = std.sys.Env.var("SERVICE_RESULT") ?? "success"
+    // A build that exits with status 1 has said why.
+    if result == "success" || (result == "exit-code" && (std.sys.Env.var("EXIT_STATUS") ?? "") == "1") { .None } else { .Some(result) }
+}

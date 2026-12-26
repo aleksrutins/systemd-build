@@ -1,0 +1,5 @@
+namespace systemd_build.web.page
+
+pub fn message_page(builds: Vec<systemd_build.history.Build>, name: str, text: str) -> str {
+    page(name, builds, .None, false, "<main><h1 class=\"section\">${esc(name)}</h1><p>${esc(text)}</p></main>")
+}

@@ -1,0 +1,32 @@
+namespace systemd_build.docker
+
+/// The job's workspace in its container.
+priv const WORKSPACE: str = "/workspace"
+
+/// Starts one idle container for the whole job, so what one step installs the next can use, and
+/// copies the workspace in, so the container never holds a mount of the host.
+priv fn start_container(run_args: Vec<str>, spec: systemd_build.spec.Spec, image: str, work: str) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    let argv: Vec<str> = [
+        "docker", "run", "--detach", "--init", "--user=0:0", "--workdir=$WORKSPACE", "--entrypoint=sleep",
+        "--log-driver=none", "--label", label(spec),
+    ]
+    for a in run_args { argv.push(a.clone()) }
+    argv.push(image.clone())
+    argv.push("infinity")
+    let id = systemd_build.process.capture(argv, "")?
+    systemd_build.process.exec(["docker", "cp", "--quiet", "$work/.", "$id:$WORKSPACE"], "")?
+    id
+}
+
+priv fn label(spec: systemd_build.spec.Spec) -> str { "systemd-build=${spec.text()}" }
+
+/// Removes this job's containers. The unit also runs this after a build ends, however it ended.
+pub fn remove_containers(spec: systemd_build.spec.Spec) needs { std.sys.Process, std.sys.Stdio } {
+    try {
+        for id in systemd_build.process.capture(["docker", "ps", "--all", "--quiet", "--filter", "label=${label(spec)}"], "")?.lines() {
+            let _ = systemd_build.process.capture(["docker", "rm", "--force", "--volumes", id.clone()], "")?
+        }
+    } catch {
+        systemd_build.Failed { msg } => std.sys.Stdio.eprintln("containers may be left behind: $msg"),
+    }
+}

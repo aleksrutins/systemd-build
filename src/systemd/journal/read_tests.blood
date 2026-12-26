@@ -1,0 +1,23 @@
+namespace systemd_build.systemd.journal
+
+test "reads back the events it writes" {
+    let events: Vec<systemd_build.event.Event> = [
+        .Cloning { spec: "site:main" }, .Building { spec: "site:main", commit: "abc" }, .Commit { subject: "Fix: a thing at last" },
+        .Image { name: "node:alpine" }, .Step { name: "test it" }, .StepSkipped { name: "deploy it", only: "prod" }, .StepNotRun { name: "tidy up" },
+        .Command { text: "npm test" }, .SavingArtifacts, .Artifact { name: "a.tgz" }, .Finished, .Error { msg: "sh exited" }, .Ended { result: "timeout" },
+    ]
+    for event in events {
+        let line = write(event)
+        assert read(line) is .Some(again) && write(again) == line
+    }
+}
+
+test "tells a step's fate from its name" {
+    assert read("==> step a b") is .Some(.Step { name }) && name == "a b"
+    assert read("==> step a b (skipped: only for prod)") is .Some(.StepSkipped { name, only }) && name == "a b" && only == "prod"
+    assert read("==> step a b (did not run)") is .Some(.StepNotRun { name }) && name == "a b"
+}
+
+test "leaves other lines alone" {
+    for line in ["", "hello", "==> source x", "==> main moved during the build", "==> finished early", "==> no artifact x: a step was skipped"] { assert read(line) is .None }
+}

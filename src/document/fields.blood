@@ -1,0 +1,35 @@
+namespace systemd_build.document
+
+/// The value at `key`, following an alias; `.None` when it is missing or null.
+pub fn field(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Option<yaml.NodeId> {
+    let .Some(raw) = doc.get(id, key) else { return .None }
+    let .Some(value) = doc.resolve(raw) else { return .None }
+    if doc.is_null(value) { .None } else { .Some(value) }
+}
+
+pub fn opt_str(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Option<str> fails { systemd_build.Failed } {
+    let .Some(value) = field(doc, id, key) else { return .None }
+    let .Some(s) = doc.as_str(value) else { fail systemd_build.Failed { msg: "`$key` must be a string" } }
+    .Some(s)
+}
+
+pub fn items(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Vec<yaml.NodeId> fails { systemd_build.Failed } {
+    let out: Vec<yaml.NodeId> = []
+    let .Some(list) = field(doc, id, key) else { return out }
+    if !(doc.kind(list) is .Seq) { fail systemd_build.Failed { msg: "`$key` must be a list" } }
+    for i in 0..doc.child_count(list) {
+        if doc.at(list, i) is .Some(raw) {
+            out.push(doc.resolve(raw) ?? raw)
+        }
+    }
+    out
+}
+
+pub fn strings(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Vec<str> fails { systemd_build.Failed } {
+    let out: Vec<str> = []
+    for item in items(doc, id, key)? {
+        let .Some(s) = doc.as_str(item) else { fail systemd_build.Failed { msg: "`$key` must be a list of strings" } }
+        out.push(s)
+    }
+    out
+}

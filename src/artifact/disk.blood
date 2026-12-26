@@ -1,0 +1,28 @@
+namespace systemd_build.artifact
+
+/// Keeps artifacts under `ROOT`. A stage is a hidden directory next to where it is published.
+pub layer Disk: systemd_build.job.Artifacts needs { std.sys.Process, std.sys.Stdio } {
+    fn stage(spec: systemd_build.spec.Spec, id: str) -> str fails { systemd_build.Failed } {
+        let dir = std.path.join(spec_dir(spec), ".partial-$id")
+        systemd_build.process.exec(["mkdir", "-p", dir.clone()], "")?
+        dir
+    }
+
+    fn has(path: str) -> bool {
+        try {
+            systemd_build.process.exec(["test", "-f", path.clone()], "")?
+            true
+        } catch { systemd_build.Failed { .. } => false }
+    }
+
+    fn drop_file(path: str) fails { systemd_build.Failed } { systemd_build.process.exec(["rm", "-rf", path.clone()], "")? }
+
+    fn publish(spec: systemd_build.spec.Spec, id: str, stage: str) fails { systemd_build.Failed } {
+        let dir = spec_dir(spec)
+        systemd_build.process.exec(["mv", "-T", stage.clone(), std.path.join(dir, id)], "")?
+        let kept = systemd_build.process.capture(["ls", "-1t", dir.clone()], "")?.lines()
+        for i in KEEP..kept.len() { systemd_build.process.remove(std.path.join(dir, kept[i])) }
+    }
+
+    fn discard(stage: str) { systemd_build.process.remove(stage) }
+}

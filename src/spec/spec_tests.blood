@@ -1,0 +1,18 @@
+namespace systemd_build.spec
+
+priv fn spec_error(spec: str) -> bool {
+    try { let _ = parse(spec)?; false } catch { systemd_build.Failed { .. } => true }
+}
+
+test "splits a spec at the first colon" {
+    let spec = parse("org/app:feature/x")?
+    assert spec.repo == "org/app" && spec.git_ref == "feature/x"
+    assert parse("app.git:v1")?.repo == "app"
+}
+
+test "keeps specs inside the configured repositories" {
+    for bad in ["app", "app:", ":main", "../app:main", "a/../b:main", "/etc:main", "-x:main", "app:--upload-pack=x"] {
+        assert spec_error(bad)
+    }
+}
+

@@ -1,0 +1,38 @@
+/// `systemd-build web ASSETS`: serves the read-only frontend to one connection on stdin and stdout.
+/// systemd listens on the socket and starts this for each connection, so there is no daemon.
+namespace systemd_build.web
+
+/// Browsers behind a tunnel and its login send more headers than the package allows by default.
+priv const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 32768, max_headers: 128, max_body: 0 }
+
+/// `assets` is the directory with the stylesheet, script and fonts.
+pub fn serve(assets: str) needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let download = std.sync.Mutex.new<Option<Download>>(.None)
+    defer { let _ = std.sync.Mutex.into_inner(move download) }
+    try { provide { Site(assets, download) } { converse(download)? } } catch {
+        // The other side closing early is how browsers cancel a download.
+        std.sys.IoError { kind, path } => if !(kind is .BrokenPipe) { std.sys.Stdio.eprintln("connection ended: $kind $path") },
+    }
+}
+
+/// Moves bytes between the connection and the `http` package, which does the protocol.
+priv fn converse(download: std.sync.Mutex<Option<Download>>) needs { http.ConnHandler, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let config = http.Config { max_body: 0 }
+    let clock = http.DateCache.new()
+    let c = http.Conn.open(config, clock.now().ms).with_limits(LIMITS)
+    loop {
+        match c.phase() {
+            .Reading { .. } => {
+                if std.sys.Stdio.read_in(mut c.rx)? == 0 { return }
+                http.received_handler_service(mut c, config, clock.now())
+            },
+            .Writing { .. } => {
+                std.sys.Stdio.write_out(c.tx.view_range(c.sent, c.tx.len()))?
+                if download.with(|mut d| std.mem.replace(mut d, .None)) is .Some(file) { return send_file(file)? }
+                http.wrote(mut c, c.tx.len() - c.sent, config, clock.now().ms)
+                if c.owed() { http.received_handler_service(mut c, config, clock.now()) }
+            },
+            _ => return,
+        }
+    }
+}

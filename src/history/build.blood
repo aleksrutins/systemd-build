@@ -1,0 +1,38 @@
+namespace systemd_build.history
+
+@derive(Copy, Eq)
+pub enum State { Running, Succeeded, Failed, Cancelled }
+
+@derive(Copy, Eq)
+pub enum PhaseState { Running, Done, Failed, Skipped, NotRun }
+
+/// A stretch of a build: the clone, the image, one step, or saving the artifacts.
+pub struct Phase {
+    pub name: str,
+    pub start: i64,
+    pub end: i64,
+    pub state: PhaseState,
+    pub is_step: bool,
+}
+
+pub struct Build {
+    /// `<invocation>-<n>`, as the runner names it.
+    pub id: str,
+    pub invocation: str,
+    pub spec: systemd_build.spec.Spec,
+    pub unit: str,
+    pub boot: str,
+    pub image: str,
+    pub commit: str,
+    pub subject: str,
+    pub state: State,
+    pub start: i64,
+    pub end: i64,
+    pub phases: Vec<Phase>,
+    /// The phase that log lines belong to now; skipped steps never become it.
+    pub current: u64,
+    /// The last command started, and why the build failed.
+    pub command: str,
+    pub error: str,
+    pub artifacts: u64,
+}

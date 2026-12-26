@@ -1,0 +1,10 @@
+namespace systemd_build.process
+
+pub fn temp_dir() -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    capture(["mktemp", "--directory", "/var/tmp/build.XXXXXXXX"], "")?
+}
+
+/// Deletes `dir`, or says that it could not.
+pub fn remove(dir: str) needs { std.sys.Process, std.sys.Stdio } {
+    try { exec(["rm", "-rf", dir.clone()], "")? } catch { systemd_build.Failed { msg } => std.sys.Stdio.eprintln("left $dir behind: $msg") }
+}

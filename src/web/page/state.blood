@@ -1,0 +1,21 @@
+namespace systemd_build.web.page
+
+priv fn icon(state: systemd_build.history.State) -> str {
+    let shape = match state {
+        .Succeeded => "<circle cx=\"9\" cy=\"9\" r=\"8\" class=\"line\"/><path d=\"M5.4 9.3l2.5 2.4 4.7-5\" class=\"line\"/>",
+        .Failed => "<rect x=\"1\" y=\"1\" width=\"16\" height=\"16\" rx=\"2\" class=\"fill\"/><path d=\"M5.5 5.5l7 7M12.5 5.5l-7 7\" class=\"cut\"/>",
+        .Running => "<circle cx=\"9\" cy=\"9\" r=\"8\" class=\"line\"/><path d=\"M9 3.8a5.2 5.2 0 0 1 0 10.4z\" class=\"fill\"/>",
+        .Cancelled => "<circle cx=\"9\" cy=\"9\" r=\"8\" class=\"line\"/><path d=\"M5 9h8\" class=\"line\"/>",
+    }
+    "<svg class=\"icon ${state_class(state)}\" aria-hidden=\"true\" viewBox=\"0 0 18 18\">$shape</svg>"
+}
+
+priv fn state_class(state: systemd_build.history.State) -> str {
+    match state { .Succeeded => "ok", .Failed => "failed", .Running => "running", .Cancelled => "cancelled" }
+}
+
+priv fn state_word(state: systemd_build.history.State) -> str {
+    match state { .Succeeded => "Succeeded", .Failed => "Failed", .Running => "Running", .Cancelled => "Cancelled" }
+}
+
+priv fn status(state: systemd_build.history.State) -> str { "<span class=\"status ${state_class(state)}\">${icon(state)}${state_word(state)}</span>" }

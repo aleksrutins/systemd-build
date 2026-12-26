@@ -1,0 +1,32 @@
+namespace systemd_build.web
+
+pub fn respond(assets: str, path: str, query: str) -> Reply needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } {
+    if path.starts_with("/assets/") {
+        return asset(assets, path[8..path.len()]) ?? .Whole(http.Response.status(404))
+    }
+    let builds = try { systemd_build.history.History.builds()? } catch {
+        systemd_build.Failed { msg } => return html(500, systemd_build.web.page.message_page([], "Can’t show builds", msg)),
+    }
+    try { route(path, query, builds)? ?? not_found(builds) } catch {
+        systemd_build.Failed { msg } => html(500, systemd_build.web.page.message_page(builds, "Can’t show this page", msg)),
+    }
+}
+
+/// The answer for `path`; `.None` when there is nothing there.
+priv fn route(path: str, query: str, builds: Vec<systemd_build.history.Build>) -> Option<Reply> needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } fails { systemd_build.Failed } {
+    if path == "/" { return .Some(home(builds)) }
+    if path.starts_with("/projects/") { return project(builds, decode(path[10..path.len()]), param(query, "branch")) }
+    let parts = path.split("/")
+    if parts.len() < 3 || parts[1] != "builds" { return .None }
+    for b in builds {
+        if b.id != parts[2] { continue }
+        if parts.len() == 3 { return .Some(build(builds, b, query)?) }
+        if parts.len() == 4 && parts[3] == "log" { return .Some(log(b)?) }
+        if parts.len() == 5 && parts[3] == "artifacts" { return artifact(b, decode(parts[4])) }
+    }
+    .None
+}
+
+priv fn not_found(builds: Vec<systemd_build.history.Build>) -> Reply {
+    html(404, systemd_build.web.page.message_page(builds, "Not found", "There is nothing at this address. A build disappears when the journal drops its log."))
+}

@@ -1,0 +1,51 @@
+namespace systemd_build.job
+
+/// Everything noted while building `app:main` from the build file `text`, and how that failed.
+priv fn built(text: str, move commits: Vec<str>) -> Vec<str> {
+    let lines = std.sync.Mutex.new<Vec<str>>([])
+    let taken = std.sync.Mutex.new<u64>(0)
+    let file = text.clone()
+    provide { NotesInMemory(lines), FakeGit(move file, move commits, taken), FakeSandbox, FakeArtifacts, FakeReporter } {
+        try { build("https://h", systemd_build.spec.Spec { repo: "app", git_ref: "main" }, "i")? } catch {
+            systemd_build.Failed { msg } => Notes.note("failed: $msg"),
+        }
+    }
+    let _ = std.sync.Mutex.into_inner(move taken)
+    std.sync.Mutex.into_inner(move lines)
+}
+
+test "builds a commit from clone to artifacts" {
+    let lines = built("sources: ['https://h/app.git', 'https://h/dep.git']\nsteps:\n  - {name: a, dir: app, shell: bash, commands: [one, two]}\nartifacts: [app/made]", ["c1"])
+    let expected: Vec<str> = [
+        "trust: https://h/app.git", "==> cloning app:main", "==> building app:main at c1", "==> commit Subject",
+        "==> source https://h/dep.git", "trust: https://h/dep.git", "clone: https://h/dep.git in /w",
+        "==> step a", "$$ one", "exec: bash /w/app one", "$$ two", "exec: bash /w/app two",
+        "==> saving artifacts", "==> artifact made", "publish: i-0", "discard: /stage/i-0", "close", "==> finished",
+    ]
+    assert lines == expected
+}
+
+test "stops at the step that fails" {
+    let lines = built("steps:\n  - {name: a, commands: ['false', never]}\n  - {name: b, commands: [never]}\nartifacts: [made]", ["c1"])
+    let expected: Vec<str> = ["==> step a", "$$ false", "==> step b (did not run)", "close", "failed: it failed"]
+    assert lines.slice(4, lines.len()) == expected
+}
+
+test "builds again when the branch moved, even after a failure" {
+    let lines = built("steps:\n  - {name: a, commands: ['false']}", ["c1", "c2"])
+    let expected: Vec<str> = ["error: it failed", "==> main moved during the build", "==> cloning app:main", "==> building app:main at c2"]
+    assert lines.slice(7, 11) == expected && lines[lines.len() - 1] == "failed: it failed"
+}
+
+test "misses an artifact only if no step was skipped" {
+    let artifacts = "artifacts: [other]"
+    let lines = built("steps:\n  - {name: a, branch: prod, commands: [x]}\n$artifacts", ["c1"])
+    assert lines.contains("==> step a (skipped: only for prod)") && lines.contains("==> no artifact other: a step was skipped") && lines.contains("==> finished")
+    assert built("steps: []\n$artifacts", ["c1"]).contains("failed: artifact `other` is not a file the build made")
+}
+
+test "leaves a job for the other unit to that unit" {
+    assert built("image: x\nsteps: []", ["c1"]).contains("failed: wrong unit")
+    assert built("", ["c1"]).contains("failed: no build.yml")
+    assert built("step: []", ["c1"]).contains("failed: build.yml: build file has an unknown key `step`")
+}

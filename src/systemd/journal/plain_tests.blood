@@ -1,0 +1,8 @@
+namespace systemd_build.systemd.journal
+
+test "cleans terminal output" {
+    assert plain("\u{1b}[1;32mok\u{1b}[0m") == "ok"
+    assert plain("10%\r50%\r100%") == "100%"
+    assert plain("line\r") == "line"
+    assert plain("a\tb") == "a\tb"
+}

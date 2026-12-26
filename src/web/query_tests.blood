@@ -1,0 +1,5 @@
+namespace systemd_build.web
+
+test "decodes a query" {
+    assert param("q=a+b%26c&near=on", "q") == "a b&c" && param("q=a+b%26c&near=on", "near") == "on" && param("q=a", "step") == "" && param("", "q") == ""
+}

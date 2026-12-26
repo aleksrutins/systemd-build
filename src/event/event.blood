@@ -1,0 +1,23 @@
+/// What happens during a build. The builder reports these and the history is made of them; how they
+/// are written down in between is up to the layer behind `Reporter`.
+namespace systemd_build.event
+
+pub enum Event {
+    Cloning { spec: str },
+    Building { spec: str, commit: str },
+    Commit { subject: str },
+    Source { url: str },
+    Image { name: str },
+    Step { name: str },
+    StepSkipped { name: str, only: str },
+    StepNotRun { name: str },
+    Command { text: str },
+    SavingArtifacts,
+    Artifact { name: str },
+    NoArtifact { path: str },
+    Finished,
+    Moved { branch: str },
+    Error { msg: str },
+    /// systemd ended the unit, with this `$SERVICE_RESULT`.
+    Ended { result: str },
+}

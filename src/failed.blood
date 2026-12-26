@@ -1,0 +1,4 @@
+namespace systemd_build
+
+/// Anything that stops a command, worded for the person reading the terminal or the journal.
+pub struct Failed { pub msg: str }

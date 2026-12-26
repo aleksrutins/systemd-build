@@ -1,0 +1,15 @@
+namespace systemd_build.web.page
+
+pub fn project_url(repo: str) -> str {
+    let parts: Vec<str> = []
+    for part in repo.split("/") { parts.push(systemd_build.url.encode(part)) }
+    "/projects/${std.text.join(parts, "/")}"
+}
+
+pub fn build_url(id: str, filter: Filter) -> str {
+    let query: Vec<str> = []
+    if !filter.text.is_empty() { query.push("q=${systemd_build.url.encode(filter.text)}") }
+    if filter.step is .Some(step) { query.push("step=$step") }
+    if filter.near { query.push("near=on") }
+    if query.is_empty() { "/builds/$id" } else { "/builds/$id?${std.text.join(query, "&")}" }
+}

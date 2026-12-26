@@ -1,0 +1,24 @@
+namespace systemd_build.web.page
+
+priv fn sample_log() -> Vec<systemd_build.history.LogLine> {
+    let out: Vec<systemd_build.history.LogLine> = []
+    let texts = ["==> step a", "one", "two", "Three", "four", "five <b>"]
+    for i in 0..texts.len() { out.push(systemd_build.history.LogLine { at: 0, phase: i / 4, notice: i == 0, failure: false, text: texts[i].clone() }) }
+    out
+}
+
+priv fn kept(text: str, step: Option<u64>, near: bool) -> str {
+    let (rows, _) = keep(sample_log(), Filter { text: text.clone(), step, near })
+    let out = ""
+    for r in rows { out.push(if r { "x" } else { "." }) }
+    out
+}
+
+test "filters a log" {
+    assert kept("", .None, false) == "xxxxxx"
+    assert kept("THREE", .None, false) == "...x.."
+    assert kept("three", .None, true) == ".xxxxx"
+    assert kept("three", .Some(0), true) == ".xxx.."
+    assert kept("", .Some(1), false) == "....xx"
+    assert kept("nothing", .None, true) == "......"
+}

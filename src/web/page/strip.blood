@@ -1,0 +1,24 @@
+namespace systemd_build.web.page
+
+/// The bar of phases. Each links to its own part of the log, or back to all of it.
+priv fn strip(b: systemd_build.history.Build, filter: Filter, now: i64) -> str {
+    let out = "<nav class=\"strip\" id=\"strip\" aria-label=\"Show one step\" data-refresh>"
+    for i in 0..b.phases.len() {
+        let p = b.phases[i].clone()
+        let long = if p.state == .Running { now - p.start } else { p.end - p.start }
+        let on = filter.step is .Some(step) && step == i
+        let (class, took) = match p.state {
+            .Done => ("ok", duration(long)),
+            .Failed => (if b.state == .Cancelled { "waiting" } else { "failed" }, if b.state == .Cancelled { "Stopped after ${duration(long)}" } else { "Failed after ${duration(long)}" }),
+            .Running => ("running", "${duration(long)} so far"),
+            .Skipped => ("waiting", "Skipped"),
+            .NotRun => ("waiting", "Did not run"),
+        }
+        let next = Filter { text: filter.text.clone(), step: if on { .None } else { .Some(i) }, near: filter.near }
+        let here = if on { " aria-current=\"true\"" } else { "" }
+        let grow = if long > 1_000_000 { long / 1_000_000 } else { 1i64 }
+        out.push("<a class=\"$class\" style=\"flex-grow:$grow\" href=\"${esc(build_url(b.id, next))}\"$here><b>${esc(p.name)}</b><span>$took</span></a>")
+    }
+    out.push("</nav>")
+    out
+}
