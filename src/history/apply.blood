@@ -1,0 +1,49 @@
+namespace systemd_build.history
+
+/// Applies one line to a build. Answers the phase the line belongs to.
+priv fn apply(mut b: Build, e: Entry) -> u64 {
+    b.end = e.at
+    let .Some(event) = e.event else { return b.current }
+    match event {
+        .Building { commit, .. } => { b.commit = commit.clone() },
+        .Commit { subject } => { b.subject = subject.clone() },
+        .Image { name } => {
+            b.image = name.clone()
+            open_phase(mut b, "Image", e.at, false)
+        },
+        .Step { name } => {
+            open_phase(mut b, name, e.at, true)
+            b.command = ""
+        },
+        .StepSkipped { name, .. } => return pass_step(mut b, name, e.at, .Skipped),
+        .StepNotRun { name } => return pass_step(mut b, name, e.at, .NotRun),
+        .Command { text } => { b.command = text.clone() },
+        .SavingArtifacts => {
+            open_phase(mut b, "Artifacts", e.at, false)
+            b.command = ""
+        },
+        .Artifact { .. } => { b.artifacts += 1 },
+        .Finished => {
+            close_phase(mut b, e.at, .Done)
+            b.state = .Succeeded
+        },
+        .Error { msg } => {
+            close_phase(mut b, e.at, .Failed)
+            b.state = .Failed
+            b.error = msg.clone()
+        },
+        .Ended { result } => {
+            // Stopping a unit can also make its last command fail, so this overrules an error.
+            close_phase(mut b, e.at, .Failed)
+            b.state = if result == "signal" { State.Cancelled } else { State.Failed }
+            b.error = end_reason(result)
+        },
+        .Cloning { .. } | .Source { .. } | .NoArtifact { .. } | .Moved { .. } => {},
+    }
+    b.current
+}
+
+/// `$SERVICE_RESULT` in words.
+priv fn end_reason(result: str) -> str {
+    if result == "signal" { "The build was cancelled." } else if result == "timeout" { "The build ran longer than its time limit." } else { "systemd ended the build: $result." }
+}

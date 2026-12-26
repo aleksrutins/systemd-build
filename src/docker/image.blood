@@ -1,0 +1,23 @@
+namespace systemd_build.docker
+
+/// What to give `docker run` for `image`, which is built first if it has to be.
+priv fn prepare_image(image: systemd_build.job.Image, checkout: systemd_build.job.Checkout) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    match image {
+        .Named { name } => name.clone(),
+        .Build { context } => {
+            let id_file = "${checkout.work}.image"
+            systemd_build.process.exec(["docker", "build", "--iidfile", id_file.clone(), build_context(context, checkout.dir)], "")?
+            systemd_build.process.capture(["cat", id_file], "")?
+        },
+    }
+}
+
+/// The context argument for `docker build`. A URL's `:/dir` suffix becomes Docker's own `#:dir`;
+/// anything else is a path relative to `repo_dir`, the checkout holding the build file.
+pub fn build_context(context: str, repo_dir: str) -> str {
+    let scheme = context.find("://") ?? return std.path.join(repo_dir, context)
+    let colon = context.find_from(":/", scheme + 3) ?? return context.clone()
+    let url: view str = context[0..colon]
+    let dir: view str = context[colon + 2..context.len()]
+    if dir.is_empty() { url.to_owned() } else { "$url#:$dir" }
+}

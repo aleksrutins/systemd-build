@@ -1,0 +1,17 @@
+/// Past and running builds, put together from what was logged about them.
+namespace systemd_build.history
+
+pub struct Entry {
+    /// Microseconds since 1970.
+    pub at: i64,
+    pub spec: str,
+    /// The unit's invocation: one start of the unit, which can hold several builds.
+    pub invocation: str,
+    pub unit: str,
+    pub boot: str,
+    /// Logged by systemd-build itself, not by a command in the build.
+    pub notice: bool,
+    /// What a notice says happened, if it is one that matters here.
+    pub event: Option<systemd_build.event.Event>,
+    pub text: str,
+}

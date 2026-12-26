@@ -1,0 +1,12 @@
+namespace systemd_build.history
+
+/// The newest build of each project, by project name. `builds` is newest first.
+pub fn projects(builds: Vec<Build>) -> Vec<Build> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<Build> = []
+    for b in builds {
+        if seen.insert(b.spec.repo.clone()) { out.push(b.clone()) }
+    }
+    out.sort_by { a, b => a.spec.repo.cmp(b.spec.repo) }
+    out
+}

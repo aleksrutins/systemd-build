@@ -1,0 +1,9 @@
+namespace systemd_build.systemd.journal
+
+test "parses journalctl's JSON" {
+    let json = "{\"_SYSTEMD_UNIT\":\"build@a:main.service\",\"MESSAGE\":[27,91,51,49,109,114,101,100,27,91,109,255],\"PRIORITY\":\"6\",\"SYSTEMD_BUILD\":\"a:main\",\"__REALTIME_TIMESTAMP\":\"1700000000000001\",\"_SYSTEMD_INVOCATION_ID\":\"i\"}\n{\"_SYSTEMD_UNIT\":\"evil.service\",\"MESSAGE\":\"==> cloning a:main\",\"PRIORITY\":\"5\"}\n{\"_SYSTEMD_UNIT\":\"build-docker@a:main.service\",\"MESSAGE\":\"==> finished\",\"PRIORITY\":\"5\",\"SYSTEMD_BUILD\":\"a:main\"}\n"
+    let entries = parse_entries(std.bytes.of_str(json))
+    assert entries.len() == 2
+    assert entries[0].text == "red\u{FFFD}" && entries[0].at == 1_700_000_000_000_001 && !entries[0].notice
+    assert entries[1].notice
+}

@@ -1,0 +1,22 @@
+/// The machine's configuration, `/etc/systemd-build.yml`.
+namespace systemd_build.config
+
+pub const PATH: str = "/etc/systemd-build.yml"
+
+pub struct Config {
+    /// Prefix that repository names are resolved under: a URL or a local directory.
+    pub repos: str,
+    /// Extra `docker run` arguments, such as volumes.
+    pub docker_run_args: Vec<str>,
+}
+
+pub fn load(path: str) -> Config needs { std.sys.Fs } fails { systemd_build.Failed } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail systemd_build.Failed { msg: "can't read $path: $kind" },
+        std.Malformed { .. } => fail systemd_build.Failed { msg: "$path is not UTF-8" },
+    }
+    let doc = systemd_build.document.parse(text)?
+    let root = systemd_build.document.root_map(doc, path, ["repos", "docker_run_args"])?
+    let .Some(repos) = systemd_build.document.opt_str(doc, root, "repos")? else { fail systemd_build.Failed { msg: "$path needs `repos`" } }
+    Config { repos, docker_run_args: systemd_build.document.strings(doc, root, "docker_run_args")? }
+}

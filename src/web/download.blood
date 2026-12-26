@@ -1,0 +1,24 @@
+namespace systemd_build.web
+
+/// A file whose head is in the connection's buffer, and whose content follows it. It owns `fd`,
+/// as a number because a closure can't take a `std.os.Fd`.
+@derive(Copy)
+priv struct Download {
+    fd: i32,
+    size: u64,
+}
+
+/// Sends what is left of an answer after its head.
+priv fn send_file(file: Download) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(file.fd)
+    defer std.sys.Fs.close_quiet(move fd)
+    let left = file.size
+    let chunk = std.bytes.Bytes.new()
+    while left > 0 {
+        chunk.clear()
+        let got = std.sys.Fs.read_some_max(fd, mut chunk, std.num.min(left, 262144))?
+        if got == 0 { return }
+        std.sys.Stdio.write_out(chunk)?
+        left -= got
+    }
+}

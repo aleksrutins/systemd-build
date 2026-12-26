@@ -1,0 +1,12 @@
+namespace systemd_build.job
+
+priv fn parse_image(doc: yaml.Doc, root: yaml.NodeId) -> Option<Image> fails { systemd_build.Failed } {
+    let .Some(id) = systemd_build.document.field(doc, root, "image") else { return .None }
+    if doc.kind(id) is .Scalar {
+        let .Some(name) = systemd_build.document.opt_str(doc, root, "image")? else { return .None }
+        return .Some(.Named { name })
+    }
+    systemd_build.document.check_map(doc, id, "image", ["build"])?
+    let .Some(context) = systemd_build.document.opt_str(doc, id, "build")? else { fail systemd_build.Failed { msg: "`image` needs a name or a `build`" } }
+    .Some(.Build { context })
+}

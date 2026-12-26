@@ -1,0 +1,29 @@
+namespace systemd_build.job
+
+/// Runs the job in `checkout` and saves its artifacts. `first` tells whether the unit was started
+/// for this build, and not for one before it.
+priv fn build_checkout(repos: str, spec: systemd_build.spec.Spec, id: str, first: bool, checkout: Checkout) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    let .Some(job) = load(checkout.dir, "HEAD")? else { fail systemd_build.Failed { msg: "no build.yml" } }
+    if Sandbox.refuses(job.image) is .Some(why) {
+        // A push that adds or removes `image` starts the other unit itself.
+        if !first { return }
+        fail systemd_build.Failed { msg: why }
+    }
+    clone_sources(repos, job, checkout)?
+    if job.image is .Some(image) { systemd_build.event.Reporter.report(.Image { name: image.name() }) }
+    defer Sandbox.close(spec)
+    let room = Sandbox.open(spec, job.image, checkout)?
+    let skipped = run_steps(job, spec.git_ref, room)?
+    save_artifacts(job, spec, id, room, skipped)?
+}
+
+priv fn clone_sources(repos: str, job: Job, checkout: Checkout) needs { Git, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    for source in job.sources {
+        // The repository being built is already here, at the right commit.
+        if systemd_build.url.clone_dir(source) != systemd_build.url.clone_dir(checkout.dir) {
+            systemd_build.event.Reporter.report(.Source { url: source.clone() })
+            Git.trust(repos, source)?
+            Git.clone_into(checkout.work, source)?
+        }
+    }
+}

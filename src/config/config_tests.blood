@@ -1,0 +1,9 @@
+namespace systemd_build.config
+
+test "reads the config" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("c.yml", "repos: https://h\ndocker_run_args: [-v, '/a:/a']\n")?
+        let config = load("c.yml")?
+        assert config.repos == "https://h" && config.docker_run_args.len() == 2
+    }
+}

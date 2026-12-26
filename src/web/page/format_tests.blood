@@ -1,0 +1,6 @@
+namespace systemd_build.web.page
+
+test "says sizes and durations in short" {
+    assert file_size(12) == "12 B" && file_size(1500) == "1.5 kB" && file_size(412_400) == "412 kB" && file_size(3_200_000) == "3.2 MB" && file_size(999_999) == "1.0 MB"
+    assert duration(48_000_000) == "48 s" && duration(72_000_000) == "1 min 12 s" && duration(120_000_000) == "2 min" && duration(3_720_000_000) == "1 h 2 min"
+}

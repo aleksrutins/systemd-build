@@ -1,0 +1,27 @@
+/// Reading YAML strictly, for the build file and the configuration.
+namespace systemd_build.document
+
+pub fn parse(text: str) -> yaml.Doc fails { systemd_build.Failed } {
+    try {
+        yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, ..yaml.Options.default() })?
+    } catch {
+        yaml.Error { line, msg, .. } => fail systemd_build.Failed { msg: "line $line: $msg" },
+    }
+}
+
+pub fn root_map(doc: yaml.Doc, what: str, keys: [str]) -> yaml.NodeId fails { systemd_build.Failed } {
+    let .Some(root) = doc.root_id() else { fail systemd_build.Failed { msg: "$what is empty" } }
+    check_map(doc, root, what, keys)?
+    root
+}
+
+/// Requires `id` to be a map holding only `keys`, so a typo is an error and not a skipped setting.
+pub fn check_map(doc: yaml.Doc, id: yaml.NodeId, what: str, keys: [str]) fails { systemd_build.Failed } {
+    if !(doc.kind(id) is .Map) { fail systemd_build.Failed { msg: "$what must be a mapping" } }
+    for i in 0..doc.pair_count(id) {
+        let key = match doc.at(id, i * 2) { .Some(k) => doc.as_str(k) ?? "?", .None => "?" }
+        let known = false
+        for k in keys { if k == key { known = true } }
+        if !known { fail systemd_build.Failed { msg: "$what has an unknown key `$key`" } }
+    }
+}

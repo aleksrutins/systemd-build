@@ -1,0 +1,14 @@
+/// The artifacts that builds leave behind, on this machine's disk.
+namespace systemd_build.artifact
+
+/// Where artifacts are kept: `ROOT/<encoded repo:ref>/<build id>/<file>`.
+pub const ROOT: str = "/var/lib/systemd-build/artifacts"
+
+/// Builds of each branch that keep their artifacts.
+pub const KEEP: u64 = 10
+
+/// The directory for all builds of `spec`.
+priv fn spec_dir(spec: systemd_build.spec.Spec) -> str { std.path.join(ROOT, systemd_build.url.encode(spec.text())) }
+
+/// The path of an artifact of build `id`.
+pub fn path_of(spec: systemd_build.spec.Spec, id: str, name: str) -> str { "${spec_dir(spec)}/$id/$name" }

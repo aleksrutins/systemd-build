@@ -1,0 +1,8 @@
+namespace systemd_build.docker
+
+test "maps image.build to a docker build context" {
+    assert build_context("./ci", "/w/app") == "/w/app/ci" || build_context("./ci", "/w/app") == "/w/app/./ci"
+    assert build_context("https://h/my-image.git:/", "/w") == "https://h/my-image.git"
+    assert build_context("https://h/my-image.git", "/w") == "https://h/my-image.git"
+    assert build_context("https://h:8443/i.git:/sub/dir", "/w") == "https://h:8443/i.git#:sub/dir"
+}

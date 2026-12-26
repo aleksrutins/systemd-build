@@ -1,0 +1,18 @@
+namespace systemd_build.web.page
+
+pub fn build_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, log: Vec<systemd_build.history.LogLine>, artifacts: Vec<systemd_build.artifact.Artifact>, filter: Filter, now: i64) -> str {
+    let live = b.state == .Running
+    let url = "/builds/${esc(b.id)}"
+    let step = if filter.step is .Some(s) { "<input type=\"hidden\" name=\"step\" value=\"$s\">" } else { "" }
+    let near = if filter.near { " checked" } else { "" }
+    let follow = if live { "<label class=\"check\" id=\"follow\" hidden><input type=\"checkbox\" checked>Follow new lines</label>" } else { "" }
+    page(title(b), builds, .Some(b.spec.repo.clone()), live, """
+    <header class="${state_class(b.state)}" id="head" data-refresh><a href="${project_url(b.spec.repo)}">All ${esc(b.spec.repo)} builds</a><h1>${esc(title(b))}</h1><p>${summary(b, now)}</p></header>
+    <main>
+    <div class="columns" id="about" data-refresh><section>${outcome(b, artifacts)}</section><section>${details(b)}</section></div>
+    <form class="tools" id="filter" action="$url" method="get"><h2 class="section">Log</h2><label class="search">Filter<input type="search" name="q" value="${esc(filter.text)}" placeholder="Text in a line" autocomplete="off" spellcheck="false"></label><label class="check"><input type="checkbox" name="near" value="on"$near>Keep nearby lines</label>$step$follow<noscript><button>Filter</button></noscript><output id="count"></output><a href="$url/log" download>Download log</a></form>
+    ${strip(b, filter, now)}
+    ${log_rows(b, log, filter)}
+    </main>
+    """)
+}

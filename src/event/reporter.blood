@@ -1,0 +1,5 @@
+namespace systemd_build.event
+
+pub service Reporter {
+    fn report(event: Event);
+}

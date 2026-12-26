@@ -1,0 +1,28 @@
+/// The journal, which holds everything there is to know about a build. This namespace alone knows
+/// how events are written there: `write` and `read` must agree.
+namespace systemd_build.systemd.journal
+
+/// The line for `event`.
+pub fn write(event: systemd_build.event.Event) -> str {
+    match event {
+        .Cloning { spec } => "==> cloning $spec",
+        .Building { spec, commit } => "==> building $spec at $commit",
+        .Commit { subject } => "==> commit $subject",
+        .Source { url } => "==> source $url",
+        .Image { name } => "==> image $name",
+        .Step { name } => "==> step $name",
+        .StepSkipped { name, only } => "==> step $name$SKIPPED$only)",
+        .StepNotRun { name } => "==> step $name$NOT_RUN",
+        .Command { text } => "$$ $text",
+        .SavingArtifacts => "==> saving artifacts",
+        .Artifact { name } => "==> artifact $name",
+        .NoArtifact { path } => "==> no artifact $path: a step was skipped",
+        .Finished => "==> finished",
+        .Moved { branch } => "==> $branch moved during the build",
+        .Error { msg } => "error: $msg",
+        .Ended { result } => "==> ended: $result",
+    }
+}
+
+priv const SKIPPED: str = " (skipped: only for "
+priv const NOT_RUN: str = " (did not run)"

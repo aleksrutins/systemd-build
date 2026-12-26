@@ -1,0 +1,16 @@
+namespace systemd_build.web
+
+priv fn asset(assets: str, name: str) -> Option<Reply> needs { std.sys.Fs } {
+    let kind = match name {
+        "style.css" => "text/css; charset=utf-8",
+        "app.js" => "text/javascript; charset=utf-8",
+        "icon.svg" => "image/svg+xml",
+        "red-hat-display.woff2" => "font/woff2",
+        "red-hat-text.woff2" => "font/woff2",
+        "red-hat-mono.woff2" => "font/woff2",
+        _ => return .None,
+    }
+    let bytes = std.sys.Fs.read(std.path.join(assets, name)) ?? return .None
+    let age = if kind == "font/woff2" { "604800" } else { "300" }
+    .Some(.Whole(http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "private, max-age=$age")))
+}

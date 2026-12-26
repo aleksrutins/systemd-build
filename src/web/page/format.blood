@@ -1,0 +1,37 @@
+namespace systemd_build.web.page
+
+pub fn duration(us: i64) -> str {
+    let s = if us > 0 { (us / 1_000_000).to_u64() } else { 0u64 }
+    if s < 60 { "$s s" } else if s < 3600 { if s % 60 == 0 { "${s / 60} min" } else { "${s / 60} min ${s % 60} s" } } else { "${s / 3600} h ${s % 3600 / 60} min" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn clock(us: i64) -> str {
+    let s = if us > 0 { (us / 1_000_000).to_u64() } else { 0u64 }
+    if s < 3600 { "${s / 60}:${two(s % 60)}" } else { "${s / 3600}:${two(s % 3600 / 60)}:${two(s % 60)}" }
+}
+
+pub fn file_size(bytes: u64) -> str {
+    let units = ["kB", "MB", "GB", "TB"]
+    if bytes < 1000 { return "$bytes B" }
+    let unit: u64 = 0
+    let tenths = bytes / 100
+    while tenths >= 9995 && unit < 3 {
+        tenths = (tenths + 500) / 1000
+        unit += 1
+    }
+    if tenths < 100 { "${tenths / 10}.${tenths % 10} ${units[unit]}" } else { "${(tenths + 5) / 10} ${units[unit]}" }
+}
+
+/// A moment, in UTC until the script rewrites it for the reader's clock in the given style:
+/// "list", "sentence" or "ago".
+priv fn time(at: i64, style: str) -> str {
+    let iso = std.time.format_rfc3339(std.time.Timestamp { ns: at / 1_000_000 * 1_000_000_000 })
+    "<time datetime=\"$iso\" data-style=\"$style\">${iso.replace("T", " ").replace("Z", " UTC")}</time>"
+}
+
+priv fn short(commit: str) -> str { if commit.len() > 7 { commit[0..7].clone() } else { commit.clone() } }
+
+/// The commit's subject, or the branch when the clone failed before there was one.
+priv fn title(b: systemd_build.history.Build) -> str { if b.subject.is_empty() { b.spec.text() } else { b.subject.clone() } }

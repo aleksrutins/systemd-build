@@ -1,0 +1,30 @@
+namespace systemd_build.git
+
+priv fn read_file(dir: str, rev: str, names: Vec<str>) -> Option<systemd_build.job.File> needs { std.sys.Process } fails { systemd_build.Failed } {
+    let argv: Vec<str> = ["git", "ls-tree", "--name-only", rev.clone()]
+    for name in names { argv.push(name.clone()) }
+    let found = systemd_build.process.capture(argv, dir)?.lines()
+    for name in names {
+        if found.contains(name) {
+            return .Some(systemd_build.job.File { name: name.clone(), text: systemd_build.process.capture(["git", "show", "$rev:$name"], dir)? })
+        }
+    }
+    .None
+}
+
+/// Reads a file through a shallow clone that is deleted again.
+priv fn peek(repos: str, url: str, git_ref: str, names: Vec<str>) -> Option<systemd_build.job.File> needs { std.sys.Process, std.sys.Stdio } fails { systemd_build.Failed } {
+    let dir = systemd_build.process.temp_dir()?
+    defer systemd_build.process.remove(dir)
+    let clone = std.path.join(dir, "repo")
+    let argv: Vec<str> = []
+    if systemd_build.url.local_path(url) is .Some(_) {
+        // This runs as a real user: keep the exception out of their own Git configuration.
+        argv.push("env")
+        argv.push("GIT_CONFIG_GLOBAL=$dir/gitconfig")
+        trust_local(repos, url, argv)?
+    }
+    for a in ["git", "clone", "--quiet", "--bare", "--depth=1", "--branch", git_ref.clone(), url.clone(), clone.clone()] { argv.push(a.clone()) }
+    systemd_build.process.exec(argv, "")?
+    read_file(clone, "HEAD", names)?
+}

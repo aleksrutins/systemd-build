@@ -137,6 +137,17 @@ sudo systemctl stop build@app:main        # cancel
 - **Secrets:** everyone who can open the web frontend sees what builds print, including the commands themselves.
 - **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. They can also change each other's artifacts, and any build can misreport its own result in the web frontend. Only build code you trust.
 
+## Source layout
+
+Each directory in `src` is a namespace, such as `systemd_build.job`:
+
+- `job` reads build files and runs builds. What it needs from outside is declared as services in `job/service`.
+- `git`, `host`, `docker`, `artifact` and `systemd/cli` provide those services.
+- `event` is what happens during a build, and `history` puts builds back together from it. Only `systemd/journal` knows how events are written in the journal.
+- `web` serves the frontend, and `web/page` is its HTML.
+- `cli` parses the command line and picks where a job runs. `live.blood` lists the other real implementations; tests provide fakes instead.
+- `spec`, `url`, `config`, `document` and `process` are small shared parts.
+
 ## Tests
 
 `blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. CI runs both on x86-64 and arm64, and installs from the archives it builds.

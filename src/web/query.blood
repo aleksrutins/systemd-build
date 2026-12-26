@@ -1,0 +1,10 @@
+namespace systemd_build.web
+
+/// The decoded value of `name` in a query string, or `""`.
+pub fn param(query: str, name: str) -> str { http.Form.get_cloned(http.Form.parse(query), name) ?? "" }
+
+priv fn decode(text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, text)
+    out
+}

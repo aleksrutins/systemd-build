@@ -1,0 +1,12 @@
+namespace systemd_build.artifact
+
+/// Opens an artifact. Builds can write there, so a link must not lead to a file only the reader can open.
+pub fn open(path: str) -> (std.os.Fd, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let expected = "${std.sys.Fs.resolve(ROOT)?}${path[ROOT.len()..path.len()]}"
+    if std.sys.Fs.resolve(path)? != expected { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if st.kind != .File { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+    (move fd, st.len)
+}

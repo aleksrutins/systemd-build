@@ -1,0 +1,18 @@
+namespace systemd_build.url
+
+pub fn without_git(name: str) -> str {
+    if name.ends_with(".git") { name[0..name.len() - 4].clone() } else { name.clone() }
+}
+
+/// The directory `git clone` picks for `url`.
+pub fn clone_dir(url: str) -> str {
+    let path = url.clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let parts = path.replace(":", "/").split("/")
+    without_git(parts[parts.len() - 1])
+}
+
+/// The path `url` names on this machine; `.None` when it is remote.
+pub fn local_path(url: str) -> Option<str> {
+    if url.starts_with("file:///") { .Some(url[7..url.len()].clone()) } else if url.starts_with("/") { .Some(url.clone()) } else { .None }
+}

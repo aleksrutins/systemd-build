@@ -1,0 +1,6 @@
+namespace systemd_build.job
+
+pub service Units {
+    /// Starts the unit that builds `spec`: with `docker`, the one for jobs that have an image.
+    fn start(spec: systemd_build.spec.Spec, docker: bool, wait: bool) fails { systemd_build.Failed };
+}

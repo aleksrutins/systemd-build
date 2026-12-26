@@ -1,0 +1,32 @@
+namespace systemd_build.web.page
+
+/// What the log on a build's page is narrowed to.
+pub struct Filter {
+    pub text: str,
+    pub step: Option<u64>,
+    /// Also show the two lines on either side of a match.
+    pub near: bool,
+}
+
+/// Which lines `filter` keeps: matches, and those near one if asked.
+pub fn keep(log: Vec<systemd_build.history.LogLine>, filter: Filter) -> (Vec<bool>, u64) {
+    let needle = std.text.ascii_lower_str(filter.text.trim())
+    let here: Vec<bool> = []
+    let hits: Vec<bool> = []
+    let found: u64 = 0
+    for line in log {
+        let in_step = if filter.step is .Some(step) { line.phase == step } else { true }
+        let hit = in_step && (needle.is_empty() || std.text.ascii_lower_str(line.text).contains(needle))
+        if hit { found += 1 }
+        here.push(in_step)
+        hits.push(hit)
+    }
+    if !filter.near || needle.is_empty() { return (hits, found) }
+    let out: Vec<bool> = []
+    for i in 0..log.len() {
+        let close = false
+        for j in (if i < 2 { 0u64 } else { i - 2 })..std.num.min(i + 3, log.len()) { if hits[j] { close = true } }
+        out.push(here[i] && close)
+    }
+    (out, found)
+}

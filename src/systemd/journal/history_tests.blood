@@ -1,0 +1,71 @@
+/// From the lines in the journal to builds.
+namespace systemd_build.systemd.journal
+
+priv fn line(at: i64, invocation: str, notice: bool, text: str) -> systemd_build.history.Entry {
+    systemd_build.history.Entry { at: at * 1_000_000, spec: "site:main", invocation: invocation.clone(), unit: "build@site:main.service", boot: "b1", notice, event: if notice { read(text) } else { .None }, text: text.clone() }
+}
+
+/// A build's milestones, one second apart.
+priv fn milestones(invocation: str, lines: [str]) -> Vec<systemd_build.history.Entry> {
+    let out: Vec<systemd_build.history.Entry> = []
+    let at: i64 = 100
+    for text in lines {
+        out.push(line(at, invocation, true, text))
+        at += 1
+    }
+    out
+}
+
+test "reads a successful build" {
+    let b = systemd_build.history.builds_of(milestones("i", ["==> cloning site:main", "==> building site:main at abc", "==> commit Fix: a thing", "==> image node:alpine", "==> step test", "$$ npm test", "==> step deploy (skipped: only for prod)", "==> saving artifacts", "==> artifact a.tgz", "==> finished"]), "b1")[0].clone()
+    assert b.id == "i-0" && b.spec.repo == "site" && b.commit == "abc" && b.subject == "Fix: a thing" && b.image == "node:alpine"
+    assert b.state == .Succeeded && b.artifacts == 1 && b.end - b.start == 9_000_000
+    assert b.phases.len() == 5
+    assert b.phases[2].name == "test" && b.phases[2].state == .Done
+    assert b.phases[3].name == "deploy" && b.phases[3].state == .Skipped
+    assert b.phases[4].name == "Artifacts" && b.phases[4].state == .Done
+}
+
+test "blames the step that failed, not one that never ran" {
+    let b = systemd_build.history.builds_of(milestones("i", ["==> cloning site:main", "==> step test", "$$ make test", "==> step build (did not run)", "error: sh exited with status 1"]), "b1")[0].clone()
+    assert b.state == .Failed && b.error == "sh exited with status 1" && b.command == "make test"
+    assert b.phases[b.current].name == "test" && b.phases[b.current].state == .Failed
+    assert b.phases[2].name == "build" && b.phases[2].state == .NotRun
+}
+
+test "ignores what a command prints" {
+    let entries = milestones("i", ["==> cloning site:main", "==> step test"])
+    for text in ["error: not ours", "==> finished", "==> step fake", "==> cloning site:main"] { entries.push(line(200, "i", false, text)) }
+    let builds = systemd_build.history.builds_of(entries, "b1")
+    assert builds.len() == 1 && builds[0].state == .Running && builds[0].phases.len() == 2
+}
+
+test "tells cancelled, timed out and cut off apart" {
+    let lines = ["==> cloning site:main", "==> step test"]
+    let stopped = milestones("i", lines)
+    stopped.push(line(200, "i", true, "error: sh was killed by signal 15"))
+    stopped.push(line(200, "i", true, "==> ended: signal"))
+    assert systemd_build.history.builds_of(stopped, "b1")[0].state == .Cancelled
+    let slow = milestones("i", lines)
+    slow.push(line(200, "i", true, "==> ended: timeout"))
+    assert systemd_build.history.builds_of(slow, "b1")[0].state == .Failed && systemd_build.history.builds_of(slow, "b1")[0].error.contains("time limit")
+    assert systemd_build.history.builds_of(milestones("i", lines), "b2")[0].state == .Cancelled
+}
+
+test "splits one invocation into its builds, newest first" {
+    let entries = milestones("i", ["==> cloning site:main", "==> building site:main at a1", "==> finished", "==> main moved during the build", "==> cloning site:main", "==> building site:main at b2"])
+    entries.push(line(200, "i", false, "hello"))
+    let builds = systemd_build.history.builds_of(entries, "b1")
+    assert builds.len() == 2 && builds[0].id == "i-1" && builds[0].commit == "b2" && builds[1].state == .Succeeded
+    let log = systemd_build.history.log_of(entries, builds[0])
+    assert log.len() == 3 && log[2].text == "hello" && systemd_build.history.log_of(entries, builds[1]).len() == 4
+}
+
+test "keeps lines the journal has no invocation for" {
+    let entries = milestones("i", ["==> cloning site:main", "==> step test"])
+    entries.push(line(200, "", false, "short-lived"))
+    entries.push(line(201, "", true, "==> finished"))
+    let builds = systemd_build.history.builds_of(entries, "b1")
+    assert builds.len() == 1 && builds[0].state == .Succeeded
+    assert systemd_build.history.log_of(entries, builds[0]).len() == 4
+}

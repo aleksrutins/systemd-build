@@ -1,0 +1,21 @@
+namespace systemd_build.history
+
+priv fn open_phase(mut b: Build, name: str, at: i64, is_step: bool) {
+    close_phase(mut b, at, .Done)
+    b.phases.push(Phase { name: name.clone(), start: at, end: at, state: .Running, is_step })
+    b.current = b.phases.len() - 1
+}
+
+priv fn close_phase(mut b: Build, at: i64, state: PhaseState) {
+    let i = b.current
+    if i < b.phases.len() && b.phases[i].state == .Running {
+        b.phases[i].end = at
+        b.phases[i].state = state
+    }
+}
+
+/// Adds a step that never runs, so no lines belong to it. Answers which phase it is.
+priv fn pass_step(mut b: Build, name: str, at: i64, state: PhaseState) -> u64 {
+    b.phases.push(Phase { name: name.clone(), start: at, end: at, state, is_step: true })
+    b.phases.len() - 1
+}

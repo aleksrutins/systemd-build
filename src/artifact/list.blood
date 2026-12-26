@@ -1,0 +1,15 @@
+namespace systemd_build.artifact
+
+pub struct Artifact { pub name: str, pub size: u64 }
+
+/// The artifacts of build `id` that are still kept.
+pub fn list(spec: systemd_build.spec.Spec, id: str) -> Vec<Artifact> needs { std.sys.Fs } {
+    let out: Vec<Artifact> = []
+    let dir = std.path.join(spec_dir(spec), id)
+    let entries = std.sys.Fs.list(dir) ?? return out
+    for entry in entries {
+        let st = std.sys.Fs.lstat(std.path.join(dir, entry.name)) ?? continue
+        if st.kind == .File { out.push(Artifact { name: entry.name.clone(), size: st.len }) }
+    }
+    out
+}

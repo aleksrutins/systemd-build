@@ -1,0 +1,32 @@
+/// The command line. This is also where each command gets what it needs.
+namespace systemd_build.cli
+
+/// Builds Git repositories as systemd units.
+@derive(cli.Command)
+@cli.Command(name: "systemd-build")
+pub enum Command {
+    @cli.Command(help: "Start a build")
+    Submit {
+        @cli.Command(help: "Wait for the build to finish")
+        wait: bool,
+        @cli.Command(positional: true, value_name: "REPO:REF")
+        spec: str,
+    },
+    @cli.Command(help: "Start builds from a Git post-receive hook")
+    PostReceive {
+        @cli.Command(short: "b", help: "Only build this branch")
+        branch: Option<str>,
+        @cli.Command(short: "r", help: "The repository's name, if it is in a subdirectory of `repos`")
+        repo: Option<str>,
+    },
+    @cli.Command(help: "Used by the units: build on the host")
+    RunHost { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by the units: build in Docker")
+    RunDocker { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by the units: remove a build's containers")
+    Cleanup { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by the units: log why a unit ended")
+    LogEnd,
+    @cli.Command(help: "Used by the units: serve one web frontend connection")
+    Web { @cli.Command(positional: true, help: "The directory of the frontend's assets") assets: str },
+}

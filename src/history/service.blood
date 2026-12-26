@@ -1,0 +1,7 @@
+namespace systemd_build.history
+
+pub service History {
+    /// Every build there is a record of, newest first.
+    fn builds() -> Vec<Build> fails { systemd_build.Failed };
+    fn log(b: Build) -> Vec<LogLine> fails { systemd_build.Failed };
+}

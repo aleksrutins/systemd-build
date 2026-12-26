@@ -1,0 +1,15 @@
+/// systemd's command line tools.
+namespace systemd_build.systemd.cli
+
+pub layer Systemctl: systemd_build.job.Units needs { std.sys.Process, std.sys.Stdio } {
+    fn start(spec: systemd_build.spec.Spec, docker: bool, wait: bool) fails { systemd_build.Failed } {
+        let unit = escape(if docker { "build-docker@.service" } else { "build@.service" }, spec.text())?
+        std.sys.Stdio.eprintln("starting $unit")
+        if wait { systemd_build.process.exec(["systemctl", "start", unit], "")? } else { systemd_build.process.exec(["systemctl", "start", "--no-block", unit], "")? }
+    }
+}
+
+/// The name of the instance of `template` for `text`.
+priv fn escape(template: str, text: str) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    systemd_build.process.capture(["systemd-escape", "--template=$template", text.clone()], "")?
+}

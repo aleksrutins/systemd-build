@@ -1,0 +1,21 @@
+/// Git, through its command line.
+namespace systemd_build.git
+
+pub layer Command: systemd_build.job.Git needs { std.sys.Process, std.sys.Stdio } {
+    /// Notes it in our own Git configuration: a unit's HOME is private to the build, so this is gone
+    /// when it ends.
+    fn trust(repos: str, url: str) fails { systemd_build.Failed } { trust_local(repos, url, [])? }
+    fn checkout(url: str, git_ref: str) -> systemd_build.job.Checkout fails { systemd_build.Failed } { clone_fresh(url, git_ref)? }
+
+    fn clone_into(work: str, url: str) fails { systemd_build.Failed } {
+        systemd_build.process.exec(["git", "clone", "--recurse-submodules", "-j8", url.clone()], work)?
+    }
+
+    fn tip(url: str, branch: str) -> str {
+        systemd_build.process.capture(["git", "ls-remote", url.clone(), "refs/heads/$branch"], "") ?? ""
+    }
+
+    fn read(dir: str, rev: str, names: Vec<str>) -> Option<systemd_build.job.File> fails { systemd_build.Failed } { read_file(dir, rev, names)? }
+    fn read_remote(repos: str, url: str, git_ref: str, names: Vec<str>) -> Option<systemd_build.job.File> fails { systemd_build.Failed } { peek(repos, url, git_ref, names)? }
+    fn current() -> str fails { systemd_build.Failed } { systemd_build.process.capture(["git", "rev-parse", "--absolute-git-dir"], "")? }
+}

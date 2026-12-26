@@ -1,0 +1,31 @@
+/// A job, and what is done with it. Whatever it takes outside this program is a service in
+/// `service/`, which other namespaces provide.
+namespace systemd_build.job
+
+pub struct Step {
+    pub name: str,
+    pub dir: Option<str>,
+    pub shell: Option<str>,
+    pub branch: Option<str>,
+    pub commands: Vec<str>,
+}
+
+pub enum Image {
+    /// `image: node:alpine`
+    Named { name: str },
+    /// `image: { build: ./ci }` or `image: { build: https://host/repo.git:/dir }`
+    Build { context: str },
+}
+
+pub struct Job {
+    pub image: Option<Image>,
+    pub sources: Vec<str>,
+    pub steps: Vec<Step>,
+    /// Files to keep after a successful build, relative to the workspace.
+    pub artifacts: Vec<str>,
+}
+
+/// The image as the build file gives it.
+pub fn Image.name(image: Image) -> str {
+    match image { .Named { name } => name.clone(), .Build { context } => context.clone() }
+}

@@ -1,0 +1,12 @@
+namespace systemd_build.cli
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { systemd_build.Failed } {
+    let b = std.bytes.Bytes.new()
+    try {
+        while std.sys.Stdio.read_in(mut b)? > 0 {}
+        b.to_str()?
+    } catch {
+        std.sys.IoError { .. } => fail systemd_build.Failed { msg: "can't read stdin" },
+        std.Malformed { .. } => fail systemd_build.Failed { msg: "stdin is not UTF-8" },
+    }
+}
