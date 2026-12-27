@@ -1,5 +1,5 @@
 // The pages work without this script. It shows times on the reader's clock, filters the log as you
-// type, and keeps an open page up to date.
+// type, copies artifact paths, and keeps an open page up to date.
 const minute = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
 const dayYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" });
@@ -24,6 +24,8 @@ function dress(root) {
     t.title = new Date(t.dateTime).toLocaleString();
     t.textContent = when(new Date(t.dateTime), t.dataset.style);
   }
+  // Browsers offer the clipboard only over HTTPS or on localhost.
+  if (navigator.clipboard) for (const b of root.querySelectorAll("[data-copy]")) b.hidden = false;
   const log = document.getElementById("log");
   if (log) document.getElementById("count").textContent = log.dataset.count;
 }
@@ -93,6 +95,19 @@ if (form) {
   });
   if (follow) follow.parentElement.hidden = false;
 }
+
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest?.("[data-copy]");
+  if (!button || button.dataset.result) return;
+  const label = button.getAttribute("aria-label");
+  const done = await navigator.clipboard.writeText(button.dataset.copy).then(() => true, () => false);
+  button.dataset.result = done ? "copied" : "refused"; // The stylesheet picks the icon.
+  button.setAttribute("aria-label", done ? "Copied" : "Couldn’t copy");
+  setTimeout(() => {
+    button.setAttribute("aria-label", label);
+    delete button.dataset.result;
+  }, 2000);
+});
 
 dress(document);
 (async () => {

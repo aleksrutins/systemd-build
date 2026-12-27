@@ -153,6 +153,9 @@ header p { font-size: 18px; }
 .branches a:hover { background: var(--tint); color: var(--link); }
 .branches [aria-current], .button, .tools button { border-color: var(--action); background: var(--action); color: var(--on-action); }
 .branches [aria-current]:hover, .button:hover { border-color: var(--action-hover); background: var(--action-hover); color: var(--on-action); }
+.copy { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--theme); cursor: pointer; }
+.copy:hover { box-shadow: inset 0 0 0 1.5px var(--theme); }
+.copy[data-result] .idle, .copy:not([data-result="copied"]) .copied, .copy:not([data-result="refused"]) .refused { display: none; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 .scroll table { min-width: 860px; }
 thead th { padding: 0 16px 10px 0; border-bottom: 2px solid var(--line-strong); color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; }
@@ -166,7 +169,9 @@ tbody tr:hover { background: var(--tint); }
 .num, time { font-variant-numeric: tabular-nums; }
 .num { white-space: nowrap; }
 .files tbody th, .files tbody td { padding: 6px 16px 6px 0; }
-.files .end { padding-right: 0; text-align: right; }
+.files .end { padding-right: 0; }
+.files .quiet { white-space: nowrap; }
+.files .end div { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* One build */
 .columns { display: flex; flex-wrap: wrap; gap: 32px 64px; padding-bottom: 12px; }

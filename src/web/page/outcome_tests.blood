@@ -1,0 +1,11 @@
+namespace systemd_build.web.page
+
+test "offers the path on disk of each artifact" {
+    let entries: Vec<systemd_build.history.Entry> = []
+    for text in ["==> cloning org/app:main", "==> artifact <i>.tgz", "==> finished"] {
+        entries.push(systemd_build.history.Entry { at: 0, spec: "org/app:main", invocation: "i", unit: "build@x.service", boot: "b", notice: true, event: systemd_build.systemd.journal.read(text), text: text.clone() })
+    }
+    let builds = systemd_build.history.builds_of(entries, "b")
+    let html = outcome(builds[0], [systemd_build.artifact.Artifact { name: "<i>.tgz", size: 1 }])?.into_str()
+    assert html.contains("data-copy=\"/var/lib/systemd-build/artifacts/org%2Fapp%3Amain/i-0/&lt;i&gt;.tgz\"")
+}
