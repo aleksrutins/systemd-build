@@ -51,6 +51,18 @@ test "tints only a build's own page by its result" {
     }
 }
 
+test "offers to follow the log from both headers only while a build runs" {
+    let live = sample("i-0", "app", "main")
+    live.state = .Running
+    let builds: Vec<systemd_build.history.Build> = [live, sample("i-1", "app", "main")]
+    provide { Builds(builds), std.sys.Clock.Fixed, std.sys.MemFs() } {
+        let running = answer("/builds/i-0", "")
+        assert running.contains("Follow logs") && running.contains("Follow new lines")
+        let done = answer("/builds/i-1", "")
+        assert done.contains("stuck-title") && !done.contains("Follow")
+    }
+}
+
 test "says when there is no history to show" {
     provide { Broken, std.sys.Clock.Fixed, std.sys.MemFs() } {
         assert answer("/", "").starts_with("500 ") && answer("/", "").contains("no journal")

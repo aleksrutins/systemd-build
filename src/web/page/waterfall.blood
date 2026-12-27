@@ -3,7 +3,7 @@ namespace systemd_build.web.page
 /// The page of a build with jobs: when each ran, on one scale of time.
 pub fn waterfall_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>, now: i64) -> html.Html fails { html.Error } {
     page(title(b), builds, .Some(b.spec.repo.clone()), b.state == .Running, state_class(b.state), html.strict"""
-    ${build_header(b, tabs(b, "")?, now)?}
+    ${build_header(b, tabs(b, "")?, false, now)?}
     <main>
         ${waterfall(b, now)?}
         <div class="columns" id="about" data-refresh>
@@ -85,7 +85,7 @@ priv fn lane(b: systemd_build.history.Build, j: systemd_build.history.Job, span:
         """?
     } else { html.Html.empty() }
     html.strict"""
-    <a class="lane" href="${job_url(b.id, j.name)}" aria-label="Open the job ${j.name}, ${job_word(state)}">
+    <a class="lane ${job_class(state)}" href="${job_url(b.id, j.name)}" aria-label="Open the job ${j.name}, ${job_word(state)}">
         <span class="job">
             ${job_icon(state)?}
             <span>

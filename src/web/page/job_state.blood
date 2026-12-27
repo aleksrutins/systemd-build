@@ -54,6 +54,10 @@ priv fn job_word(state: JobState) -> str {
     match state { .Waiting => "waiting", .Running => "running", .Succeeded => "succeeded", .Failed => "failed", .Cancelled => "cancelled", .NotRun => "did not run" }
 }
 
+priv fn job_class(state: JobState) -> str {
+    match state { .Waiting => "waiting", .Running => "running", .Succeeded => "ok", .Failed => "failed", .Cancelled | .NotRun => "cancelled" }
+}
+
 priv fn job_icon(state: JobState) -> html.Html fails { html.Error } {
     match state {
         .Running => icon(.Running)?,

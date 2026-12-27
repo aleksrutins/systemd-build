@@ -34,6 +34,9 @@
   --fail: light-dark(#a82c17, #ff9a85);
   --run: light-dark(#1b4f9f, #9dbfff);
 
+  /* Text of the open project or build. An open job uses its own result instead. */
+  --selected: var(--ok);
+
   /* Solid bands with white text */
   --band-ok: #12392b;
   --band-fail: light-dark(#a82c17, #8f2614);
@@ -42,12 +45,14 @@
   --on-band: #fff;
   --on-band-hover: #e0f1e6;
 
-  /* Steps above the log */
+  /* Steps above the log: pale here, solid in the result's colour when selected */
   --step-ok: light-dark(#c5e0cf, #24422f);
+  --step-fail: light-dark(#f2b3a5, #66281b);
+  --step-run: light-dark(#b1caf6, #26477f);
   --step-wait: light-dark(#e9eeeb, #1d2823);
 
-  /* Sidebar and phone bar, dark green in both themes */
-  --nav: #12392b;
+  /* Sidebar and phone bar, always the colour of the page's band */
+  --nav: var(--band-ok);
   --on-nav: #fff;
   --nav-line: #3d6353;
   --nav-muted: #bfe3cc;
@@ -57,8 +62,10 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
-/* A build's page takes on its result. Only the neutrals change. */
+/* A build's page takes on its result. Only the neutrals, the sidebar and the selection change. */
 [data-result="failed"] {
+  --nav: var(--band-fail);
+  --selected: var(--fail);
   --page: light-dark(#fdefeb, #1f100d);
   --tint: light-dark(#f8dbd3, #321b16);
   --muted: light-dark(#66504a, #c4ada7);
@@ -66,11 +73,17 @@
   --step-wait: light-dark(#f1d3cb, #3a221c);
 }
 [data-result="running"] {
+  --nav: var(--band-run);
+  --selected: var(--run);
   --page: light-dark(#edf3fd, #0d1421);
   --tint: light-dark(#d8e5fa, #19263d);
   --muted: light-dark(#4b586b, #a5b3c8);
   --line: light-dark(#b9cbe8, #2e3f5d);
   --step-wait: light-dark(#d3dff2, #1f2d46);
+}
+[data-result="cancelled"] {
+  --nav: var(--band-cancel);
+  --selected: var(--muted);
 }
 
 * { box-sizing: border-box; }
@@ -82,7 +95,7 @@ a:hover { color: var(--run); }
 code, pre { font-family: var(--mono); font-size: 14px; }
 h1, h2, p, dl, dd, ul, pre { margin: 0; padding: 0; }
 ul { list-style: none; }
-main { padding: 32px var(--side) 56px; display: flex; flex-direction: column; gap: 20px; }
+main { flex: 1; padding: 32px var(--side) 56px; background: var(--page); display: flex; flex-direction: column; gap: 20px; }
 main:first-child { padding-top: 24px; } /* a page without a header */
 main:has(> .between) { padding-top: 36px; gap: 24px; }
 p { max-width: 70ch; }
@@ -103,8 +116,8 @@ p { max-width: 70ch; }
 .status.cancelled, .icon.cancelled { color: var(--muted); }
 
 /* Sidebar, or a menu on a narrow screen */
-.shell { display: flex; min-height: 100vh; }
-.content { flex: 1; min-width: 0; }
+.shell { display: flex; min-height: 100vh; background: var(--nav); }
+.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .side { flex: none; width: 240px; background: var(--nav); color: var(--on-nav); }
 .side b, .bar b { font: 700 20px/1.5 var(--display); }
 .side b { display: block; padding: 0 12px 20px; }
@@ -124,7 +137,7 @@ p { max-width: 70ch; }
 .side a:not([aria-current]) .failed, .bar a:not([aria-current]) .failed { color: var(--nav-fail); }
 .side a:not([aria-current]) .running, .bar a:not([aria-current]) .running { color: var(--nav-run); }
 .side a:not([aria-current]) .cut, .bar a:not([aria-current]) .cut { stroke: var(--nav); }
-.side [aria-current], .bar [aria-current] { background: var(--page); color: var(--link); font-weight: 600; }
+.side [aria-current], .bar [aria-current] { background: var(--page); color: var(--selected); font-weight: 600; }
 
 /* The switch shows the theme it changes to. theme.js sets data-theme. */
 .theme { width: 100%; border: 0; background: none; font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
@@ -144,8 +157,16 @@ header.cancelled { --band: var(--band-cancel); }
 header a { align-self: flex-start; margin-bottom: 10px; color: var(--on-band); font-weight: 500; }
 header a:hover { color: var(--on-band-hover); }
 header :focus-visible { outline-color: var(--on-band); }
-header h1 { max-width: 24ch; font: 700 clamp(30px, 4.4vw, 52px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
+header h1 { max-width: 22ch; font: 700 clamp(30px, 4.4vw, 52px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
 header p, .lead { font-size: 18px; }
+.lead { margin-bottom: 12px; }
+
+/* The colour of a job's result, for its name and icon */
+.tabs a, .lane { --tone: var(--selected); }
+.tabs .ok, .lane.ok { --tone: var(--ok); }
+.tabs .failed, .lane.failed { --tone: var(--fail); }
+.tabs .running, .lane.running { --tone: var(--run); }
+.tabs .cancelled, .tabs .waiting, .lane.cancelled, .lane.waiting { --tone: var(--muted); }
 
 /* Jobs of a build. On the band, an icon is told by its shape; on the open tab it has its colour too. */
 .tabs { display: flex; gap: 4px; margin: 10px 0 -32px; overflow-x: auto; scrollbar-width: thin; }
@@ -154,8 +175,28 @@ header p, .lead { font-size: 18px; }
 .tabs a:focus-visible { outline-offset: -4px; }
 .tabs a:not([aria-current]) .icon { color: inherit; }
 .tabs a:not([aria-current]) .cut { stroke: var(--band); }
-.tabs a[aria-current] { background: var(--page); color: var(--link); font-weight: 600; }
+.tabs a[aria-current] { background: var(--page); color: var(--tone); font-weight: 600; }
 .tabs a[aria-current]:focus-visible { outline-color: var(--run); }
+
+/* The small header of a build. It waits behind the big one, at the top of the window, and shows as
+   that scrolls away. app.js hides it while it is covered, so that Tab skips its checkbox. */
+.stuck { position: sticky; top: 0; z-index: 1; height: 0; } /* takes no room in the page */
+.stuck + header { position: relative; z-index: 2; }
+.stuck-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; min-height: 56px; padding: 6px var(--side); background: var(--nav); color: var(--on-band); }
+.stuck-bar[data-covered] { visibility: hidden; }
+.stuck-title { flex: 1 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.stuck-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; font-variant-numeric: tabular-nums; }
+.stuck-facts span { display: inline-flex; align-items: center; gap: 8px; }
+.stuck-facts .icon { color: inherit; }
+.stuck-bar label { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.stuck-bar input { width: 20px; height: 20px; margin: 0; accent-color: var(--on-band); }
+.stuck-bar :focus-visible { outline-color: var(--on-band); }
+
+/* The page's top left corner, where the sidebar meets either header. The colour of both is behind the
+   page, in .shell. Lines scroll under the small header, so it carries the page's top edge with it. */
+header + main, .stuck-bar::after { border-top-left-radius: 6px; } /* as on tabs, buttons and fields */
+.stuck-bar::before, .stuck-bar::after { content: ""; position: absolute; inset: 100% 0 auto; height: 6px; background: var(--nav); }
+.stuck-bar::after { background: var(--page); }
 
 /* Lists of builds */
 .failing { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
@@ -168,7 +209,7 @@ header p, .lead { font-size: 18px; }
 .branches [aria-current], .button, .tools button { border-color: var(--action); background: var(--action); color: var(--on-action); }
 .branches [aria-current]:hover, .button:hover { border-color: var(--action-hover); background: var(--action-hover); color: var(--on-action); }
 .copy { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--link); cursor: pointer; }
-.copy:hover { box-shadow: inset 0 0 0 1.5px var(--link); }
+.copy:hover { box-shadow: inset 0 0 0 1.5px var(--control-line); }
 .copy[data-result] .idle, .copy:not([data-result="copied"]) .copied, .copy:not([data-result="refused"]) .refused { display: none; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 .scroll table { min-width: 900px; }
@@ -205,7 +246,7 @@ a.lane:hover { background: var(--tint); color: var(--ink); }
 .job > b { padding-left: 30px; }
 .job b { font-weight: 600; }
 .job span b, .job span span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job span b { color: var(--link); }
+.job span b, .lane .icon { color: var(--tone); }
 a.lane:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .job span span { color: var(--muted); font-size: 14px; }
 .track { position: relative; height: 24px; }
@@ -219,6 +260,10 @@ a.lane:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .track > span > span::before { content: ""; width: 0; height: 24px; }
 .track > span > span > span { flex: none; padding: 0 6px; font-size: 14px; line-height: 24px; white-space: nowrap; }
 .took { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* An update of the page moves everything on the scale to its new place. */
+@media (prefers-reduced-motion: no-preference) {
+  .scale span, .track > span, .track > span > span { transition: 0.6s ease-out; transition-property: left, width, flex-grow; }
+}
 
 /* One build */
 .columns { display: flex; flex-wrap: wrap; gap: 32px 64px; padding-bottom: 12px; }
@@ -242,10 +287,13 @@ dd { min-width: 0; overflow-wrap: anywhere; }
 .strip b, .strip span { display: block; }
 .strip b { font-weight: 600; }
 .strip span { font-size: 14px; }
-.strip .failed { background: var(--band-fail); color: var(--on-band); }
-.strip .running { background: var(--band-run); color: var(--on-band); }
+.strip .failed { background: var(--step-fail); }
+.strip .running { background: var(--step-run); }
 .strip .waiting { background: var(--step-wait); }
-.strip [aria-current] { background: var(--action); color: var(--on-action); }
+.strip [aria-current] { background: var(--ok); color: var(--on-action); }
+.strip .failed[aria-current] { background: var(--fail); }
+.strip .running[aria-current] { background: var(--run); }
+.strip .waiting[aria-current] { background: var(--muted); }
 .log { border-block: 2px solid var(--line-strong); font: 14px/22px var(--mono); }
 .log > p { padding: 24px 12px; font: 16px/1.5 "Red Hat Text", sans-serif; }
 .log p a { margin-left: 16px; }
@@ -268,4 +316,6 @@ mark { background: var(--mark); color: var(--on-mark); }
   .lane { grid-template: 44px 24px / minmax(0, 1fr) auto; row-gap: 4px; align-content: center; height: 88px; }
   .track { grid-area: 2 / 1 / 3 / 3; }
   .took { grid-area: 1 / 2; }
+  header + main { border-radius: 0; }
+  .stuck-bar::before, .stuck-bar::after { content: none; }
 }

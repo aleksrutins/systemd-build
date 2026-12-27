@@ -7,7 +7,7 @@ priv fn tabs(b: systemd_build.history.Build, current: str) -> html.Html fails { 
         let state = job_state(b, j)
         let here = html.attr_if("aria-current", "page", j.name == current)
         links.push(html.strict"""
-        <a href="${job_url(b.id, j.name)}"$here aria-label="${j.name}, ${job_word(state)}">
+        <a class="${job_class(state)}" href="${job_url(b.id, j.name)}"$here aria-label="${j.name}, ${job_word(state)}">
             ${job_icon(state)?}
             ${j.name}
         </a>

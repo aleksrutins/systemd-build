@@ -1,5 +1,6 @@
 // The pages work without this script. It shows times on the reader's clock, filters the log as you
-// type, copies artifact paths, and keeps an open page up to date.
+// type, copies artifact paths, hides the small header while the big one covers it, and keeps an open
+// page up to date.
 const minute = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
 const dayYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" });
@@ -32,6 +33,7 @@ function dress(root) {
 
 const form = document.getElementById("filter");
 const follow = document.querySelector("#follow input");
+const followToo = document.querySelector(".stuck input"); // the same choice, in the small header
 let latest = 0;
 
 // What the page is: a build's page becomes a waterfall when its jobs are known, and a job's tab gets
@@ -43,6 +45,38 @@ function showTab() {
   const tabs = document.querySelector(".tabs");
   const tab = tabs?.querySelector("[aria-current]");
   if (tab) tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - 16;
+}
+
+const bar = document.querySelector(".stuck-bar");
+function cover() {
+  if (!bar) return;
+  const head = document.getElementById("head").getBoundingClientRect();
+  bar.toggleAttribute("data-covered", head.bottom >= bar.getBoundingClientRect().bottom);
+}
+addEventListener("scroll", cover, { passive: true });
+addEventListener("resize", cover);
+cover();
+
+// Starts the new waterfall at the sizes of the old one. The stylesheet then moves it to its own.
+function slide(old, fresh) {
+  const bars = (page) => new Map([...page.querySelectorAll(".track > span")].map((bar) => [bar.closest(".lane").getAttribute("href"), bar]));
+  const ticks = (page) => new Map([...page.querySelectorAll(".scale:not(.now) span")].map((tick) => [tick.textContent, tick]));
+  const [oldBars, newBars, oldTicks, newTicks] = [bars(old), bars(fresh), ticks(old), ticks(fresh)];
+  // The clone took the same time in both, so its bar (it has no link) tells how the scale changed.
+  const scale = parseFloat(oldBars.get(null).style.width) / parseFloat(newBars.get(null).style.width) || 1;
+  const before = (left) => `${Math.min(parseFloat(left) * scale, 100)}%`;
+  const moves = [];
+  const move = (el, property, from) => moves.push([el, property, from, el.style[property]]);
+  for (const [text, tick] of newTicks) move(tick, "left", oldTicks.get(text)?.style.left ?? before(tick.style.left));
+  for (const [job, bar] of newBars) {
+    const was = oldBars.get(job);
+    move(bar, "left", was?.style.left ?? before(bar.style.left));
+    move(bar, "width", was?.style.width ?? "0%");
+    if (was) [...bar.children].forEach((step, i) => move(step, "flexGrow", was.children[i]?.style.flexGrow ?? "0"));
+  }
+  for (const [el, property, from] of moves) el.style[property] = from;
+  fresh.getBoundingClientRect(); // Without a layout in between, there is nothing to move from.
+  for (const [el, property, , to] of moves) el.style[property] = to;
 }
 
 // Fetches this page again, as the address bar has it, and swaps in the parts that changed.
@@ -66,15 +100,17 @@ async function refresh() {
     const focused = old.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
     const scrolled = old.querySelector(".tabs")?.scrollLeft;
     old.replaceWith(fresh);
+    if (fresh.id === "waterfall") slide(old, fresh);
     if (scrolled) fresh.querySelector(".tabs").scrollLeft = scrolled;
     if (focused) fresh.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus();
   }
   dress(document);
+  cover();
   if (next.body.dataset.result) document.body.dataset.result = next.body.dataset.result;
   // A job can end before its build does.
   const growing = next.getElementById("follow");
   if (follow?.checked && growing) scrollTo(0, document.body.scrollHeight);
-  if (follow && !growing) follow.parentElement.hidden = true;
+  if (!growing) for (const box of [follow, followToo]) if (box) box.parentElement.hidden = true;
   if (!("live" in next.body.dataset)) delete document.body.dataset.live;
 }
 
@@ -106,7 +142,12 @@ if (form) {
     if (link.closest(".log")) form.q.value = "";
     show(link.href);
   });
-  if (follow) follow.parentElement.hidden = false;
+  if (follow && followToo) {
+    followToo.checked = follow.checked; // A reload can restore either.
+    follow.addEventListener("change", () => { followToo.checked = follow.checked; });
+    followToo.addEventListener("change", () => { follow.checked = followToo.checked; });
+  }
+  for (const box of [follow, followToo]) if (box) box.parentElement.hidden = false;
 }
 
 document.addEventListener("click", async (e) => {

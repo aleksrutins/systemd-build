@@ -23,8 +23,11 @@ test "shows running and waiting jobs" {
     assert page.contains("Running test. Started 13 s ago.") && page.contains("10 s so far") && page.contains("Waiting for test")
     assert page.contains("class=\"scale now\"") && page.contains("title=\"unit, 9 s so far\"")
     assert page.contains("href=\"/builds/i-0/jobs/pack%2Fx64\"")
+    assert page.contains("class=\"lane running\"") && page.contains("class=\"lane waiting\"") && page.contains("stuck-bar") && !page.contains("Follow logs")
+    let open = job_page([b.clone()], b, b.jobs[0], [], [], Filter { text: "", step: .None, near: false }, 13_000_000)?.into_str()
+    assert open.contains("Follow logs") && open.contains("id=\"follow\"")
     let tab = job_page([b.clone()], b, b.jobs[1], [], [], Filter { text: "", step: .None, near: false }, 13_000_000)?.into_str()
-    assert tab.contains("starts when test has succeeded.") && !tab.contains("id=\"filter\"")
+    assert tab.contains("starts when test has succeeded.") && !tab.contains("id=\"filter\"") && !tab.contains("Follow logs")
 }
 
 test "says which job failed and what that stopped" {
@@ -35,6 +38,7 @@ test "says which job failed and what that stopped" {
     assert page.contains("1 of 2 jobs failed.") && page.contains("Needs test, which failed") && !page.contains("class=\"scale now\"")
     assert page.contains("in the step unit: sh exited with status 1. The job pack/x64 needs it, so it did not run.")
     let tab = job_page([b.clone()], b, b.jobs[0], [], [], Filter { text: "", step: .Some(1), near: false }, 0)?.into_str()
+    assert tab.contains("stuck-bar") && tab.contains("<a class=\"failed\" href=\"/builds/i-0/jobs/test\" aria-current")
     assert tab.contains("<pre>$$ npm test</pre>") && tab.contains("action=\"/builds/i-0/jobs/test\"") && tab.contains("only when every step of this job succeeds")
     assert job_summary(b, b.jobs[1], 0) == "did not run, because it needs test, which failed."
 }

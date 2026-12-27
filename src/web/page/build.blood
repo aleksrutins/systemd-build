@@ -2,7 +2,7 @@ namespace systemd_build.web.page
 
 pub fn build_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, log: Vec<systemd_build.history.LogLine>, artifacts: Vec<systemd_build.artifact.Artifact>, filter: Filter, now: i64) -> html.Html fails { html.Error } {
     page(title(b), builds, .Some(b.spec.repo.clone()), b.state == .Running, state_class(b.state), html.strict"""
-    ${build_header(b, html.Html.empty(), now)?}
+    ${build_header(b, html.Html.empty(), b.state == .Running, now)?}
     <main>
         <div class="columns" id="about" data-refresh>
             <section>
@@ -17,9 +17,11 @@ pub fn build_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.his
     """?)?
 }
 
-/// The top of every page about `b`. `tabs` is empty unless it has jobs.
-priv fn build_header(b: systemd_build.history.Build, tabs: html.Html, now: i64) -> html.Html fails { html.Error } {
+/// The top of every page about `b`. `tabs` is empty unless it has jobs. `follow` says that the page
+/// shows a log that still grows.
+priv fn build_header(b: systemd_build.history.Build, tabs: html.Html, follow: bool, now: i64) -> html.Html fails { html.Error } {
     html.strict"""
+    ${stuck(b, follow, now)?}
     <header class="${state_class(b.state)}" id="head" data-refresh>
         <a href="${project_url(b.spec.repo)}">All ${b.spec.repo} builds</a>
         <h1>${title(b)}</h1>

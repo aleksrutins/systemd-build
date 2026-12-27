@@ -1,0 +1,45 @@
+namespace systemd_build.web.page
+
+/// The small header that stays at the top of the window when the big one has scrolled away. The
+/// checkbox is outside the refreshed parts, so it keeps its state; the script ties it to the one
+/// above the log. It is there if `follow`: when the page shows a log that still grows.
+priv fn stuck(b: systemd_build.history.Build, follow: bool, now: i64) -> html.Html fails { html.Error } {
+    let live = b.state == .Running
+    let took = duration(if live { now - b.start } else { b.end - b.start })
+    let doing = if live { stuck_doing(b) } else { "" }
+    let phase = if !doing.is_empty() {
+        html.strict"""
+        <span>
+            ${icon(b.state)?}
+            $doing
+        </span>
+        """?
+    } else { html.Html.empty() }
+    let box = if follow {
+        html.strict"""
+        <label hidden>
+            <input type="checkbox" checked>
+            Follow logs
+        </label>
+        """?
+    } else { html.Html.empty() }
+    html.strict"""
+    <div class="stuck">
+        <div class="stuck-bar">
+            <span class="stuck-title" id="stuck-title" data-refresh>${title(b)}</span>
+            <div class="stuck-facts" id="stuck-facts" data-refresh>
+                <span>$took</span>
+                $phase
+            </div>
+            $box
+        </div>
+    </div>
+    """?
+}
+
+/// What a running build is at, in few words: its step, its one running job, or how many run.
+priv fn stuck_doing(b: systemd_build.history.Build) -> str {
+    if b.jobs.is_empty() { return b.phases[b.current].name.clone() }
+    let names = jobs_in(b, .Running)
+    if names.is_empty() { "" } else if names.len() == 1 { names[0].clone() } else { "${names.len()} jobs" }
+}

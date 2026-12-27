@@ -13,8 +13,9 @@ pub fn job_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.histo
         <p>$why</p>
         """?, details(alike, .Some(j.clone()))?, html.Html.empty())
     }
+    let growing = j.run is .Some(run) && run.state == .Running
     page("${j.name} – ${title(b)}", builds, .Some(b.spec.repo.clone()), b.state == .Running, state_class(b.state), html.strict"""
-    ${build_header(b, tabs(b, j.name)?, now)?}
+    ${build_header(b, tabs(b, j.name)?, growing, now)?}
     <main>
         <p class="lead" id="job" data-refresh><strong>${j.name}</strong> ${job_summary(b, j, now)}</p>
         <div class="columns" id="about" data-refresh>
