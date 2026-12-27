@@ -5,6 +5,7 @@ steps:
     dir: systemd-build
     commands:
       - blood pkg fetch
+      - blood test
       # Not tuned to one CPU, so the program runs on others too.
       - BLOOD_CPU=generic blood build --target x86_64-unknown-linux-gnu -o dist/amd64/systemd-build
       - BLOOD_CPU=generic blood build --target aarch64-unknown-linux-gnu -o dist/arm64/systemd-build
