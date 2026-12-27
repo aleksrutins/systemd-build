@@ -1,0 +1,48 @@
+namespace systemd_build.web.page
+
+/// What came of a build with jobs.
+priv fn jobs_outcome(b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>) -> html.Html fails { html.Error } {
+    if b.state == .Succeeded { return outcome(b, artifacts, "", "")? }
+    let files = if artifacts.is_empty() { html.Html.empty() } else { file_table(b, artifacts)? }
+    if b.state == .Running {
+        return html.strict"""
+        <h2 class="section">Artifacts</h2>
+        <p>Each job adds its artifacts when it has finished.</p>
+        $files
+        """?
+    }
+    let kept = if artifacts.is_empty() {
+        html.strict"""
+        <p class="quiet">No artifacts. Each job saves its own only when all its steps succeed.</p>
+        """?
+    } else {
+        html.strict"""
+        <h2 class="section">Artifacts</h2>
+        $files
+        """?
+    }
+    let failed = jobs_in(b, .Failed)
+    let missed = jobs_in(b, .NotRun)
+    let after = if missed.is_empty() { "" } else if failed.len() == 1 {
+        if missed.len() == 1 { " The job ${missed[0]} needs it, so it did not run." } else { " The jobs ${and_list(missed)} need it, so they did not run." }
+    } else { " Not run: ${std.text.join(missed, ", ")}." }
+    let only = if failed.len() == 1 { after.clone() } else { "" }
+    let causes: Vec<html.Html> = []
+    for j in b.jobs {
+        if !failed.contains(j.name) { continue }
+        let .Some(run) = j.run else { continue }
+        let end = if run.error.ends_with(".") { "" } else { "." }
+        causes.push(html.strict"""
+        <p>The job <strong>${j.name}</strong> failed${place_of(run.phases[run.current])}: ${run.error}$end$only</p>
+        <div><a class="button" href="${job_url(b.id, j.name)}">Open the log of ${j.name}</a></div>
+        """?)
+    }
+    let whole = if causes.is_empty() { html.strict"<p>${b.error}$after</p>"? } else if failed.len() > 1 && !after.is_empty() { html.strict"<p>${after.trim()}</p>"? } else { html.Html.empty() }
+    let heading = if b.state == .Cancelled { "Cancelled" } else { "What went wrong" }
+    html.strict"""
+    <h2 class="section">$heading</h2>
+    $causes
+    $whole
+    $kept
+    """?
+}

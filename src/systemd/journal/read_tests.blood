@@ -4,12 +4,17 @@ test "reads back the events it writes" {
     let events: Vec<systemd_build.event.Event> = [
         .Cloning { spec: "site:main" }, .Building { spec: "site:main", commit: "abc" }, .Commit { subject: "Fix: a thing at last" },
         .Image { name: "node:alpine" }, .Step { name: "test it" }, .StepSkipped { name: "deploy it", only: "prod" }, .StepNotRun { name: "tidy up" },
-        .Command { text: "npm test" }, .SavingArtifacts, .Artifact { name: "a.tgz" }, .Finished, .Error { msg: "sh exited" }, .Ended { result: "timeout" },
+        .Command { text: "npm test" }, .Job { name: "test", depends: [] }, .Job { name: "release/x64", depends: ["test", "build/x64"] }, .JobNotRun { name: "release/x64" }, .Preparing, .SavingArtifacts, .Artifact { name: "a.tgz" }, .Finished, .Error { msg: "sh exited" }, .Ended { result: "timeout" },
     ]
     for event in events {
         let line = write(event)
         assert read(line) is .Some(again) && write(again) == line
     }
+}
+
+test "reads what a job depends on" {
+    assert read("==> job a after b, c") is .Some(.Job { name, depends }) && name == "a" && depends == ["b", "c"]
+    assert read("==> job a") is .Some(.Job { name, depends }) && name == "a" && depends.is_empty()
 }
 
 test "tells a step's fate from its name" {

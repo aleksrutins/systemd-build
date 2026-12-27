@@ -3,12 +3,36 @@ namespace systemd_build.web.page
 priv fn summary(b: systemd_build.history.Build, now: i64) -> html.Html fails { html.Error } {
     let at = time(b.start, "sentence")?
     let took = duration(b.end - b.start)
+    if !b.jobs.is_empty() { return jobs_summary(b, at, took, now)? }
     let phase = b.phases[b.current].clone()
-    let place = if phase.is_step { " in the step ${phase.name}" } else if phase.name == "Clone" { " while cloning" } else if phase.name == "Image" { " while preparing the image" } else { " while saving artifacts" }
+    let place = place_of(phase)
     match b.state {
         .Succeeded => html.strict"Succeeded in $took, $at."?,
         .Failed => html.strict"Failed$place after $took, $at."?,
         .Cancelled => html.strict"Cancelled$place after $took, $at."?,
         .Running => if phase.is_step { html.strict"Running the step ${phase.name}. Started ${duration(now - b.start)} ago."? } else { html.strict"Running. Started ${duration(now - b.start)} ago."? },
+    }
+}
+
+/// Where a build was when it ended, after "failed" or "cancelled".
+priv fn place_of(phase: systemd_build.history.Phase) -> str {
+    if phase.is_step { return " in the step ${phase.name}" }
+    if phase.name == "Clone" { " while cloning" } else if phase.name == "Workspace" { " while preparing the workspace" } else if phase.name == "Image" { " while preparing the image" } else { " while saving artifacts" }
+}
+
+priv fn jobs_summary(b: systemd_build.history.Build, at: html.Html, took: str, now: i64) -> html.Html fails { html.Error } {
+    match b.state {
+        .Succeeded => html.strict"Succeeded in $took, $at."?,
+        .Failed => {
+            let n = jobs_in(b, .Failed).len()
+            let part = if n == 0 { "" } else { " $n of ${b.jobs.len()} jobs failed." }
+            html.strict"Failed after $took, $at.$part"?
+        },
+        .Cancelled => html.strict"Cancelled after $took, $at."?,
+        .Running => {
+            let names = jobs_in(b, .Running)
+            let what = if names.is_empty() { "" } else { " ${and_list(names)}" }
+            html.strict"Running$what. Started ${duration(now - b.start)} ago."?
+        },
     }
 }

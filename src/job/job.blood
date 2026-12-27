@@ -15,17 +15,38 @@ pub enum Image {
     Named { name: str },
     /// `image: { build: ./ci }` or `image: { build: https://host/repo.git:/dir }`
     Build { context: str },
+    /// Built from `context` by another job of this build, which has left the image's ID in `id_file`.
+    Built { context: str, id_file: str },
 }
 
 pub struct Job {
+    /// Its name among the `jobs` of a parallel build; `""` when it is the whole build.
+    pub name: str,
     pub image: Option<Image>,
     pub sources: Vec<str>,
     pub steps: Vec<Step>,
     /// Files to keep after a successful build, relative to the workspace.
     pub artifacts: Vec<str>,
+    /// Names of the jobs that have to succeed before this one starts.
+    pub depends: Vec<str>,
+    /// For a job that only builds its image, for others to use: the file for the image's ID.
+    pub image_id: Option<str>,
+}
+
+/// What a build file asks for.
+pub enum Plan {
+    /// `steps:` at the top: the build is one job.
+    Single { job: Job },
+    /// `jobs:` at the top: each job has its own workspace, and they run side by side.
+    Parallel { jobs: Vec<Job> },
+}
+
+/// The image that decides which unit runs the plan. The jobs of one plan all have one, or none has.
+pub fn Plan.image(plan: Plan) -> Option<Image> {
+    match plan { .Single { job } => job.image.clone(), .Parallel { jobs } => jobs[0].image.clone() }
 }
 
 /// The image as the build file gives it.
 pub fn Image.name(image: Image) -> str {
-    match image { .Named { name } => name.clone(), .Build { context } => context.clone() }
+    match image { .Named { name } => name.clone(), .Build { context } | .Built { context, .. } => context.clone() }
 }

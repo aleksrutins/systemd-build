@@ -1,0 +1,22 @@
+namespace systemd_build.systemd.journal
+
+/// Between a job's name and what it printed, in the lines of a parallel build.
+priv const MARK: str = " | "
+
+/// Adds to `out` a line that the job `job` printed, as the build logs it but with no line end. A priority such as `<5>`
+/// has to stay in front.
+pub fn label(mut out: std.bytes.Bytes, job: str, line: [u8]) {
+    let from = if line.len() >= 3 && line[0] == '<' && line[1] >= '0' && line[1] <= '7' && line[2] == '>' { 3u64 } else { 0u64 }
+    out.push_bytes(line[0..from])
+    out.push_str(job)
+    out.push_str(MARK)
+    out.push_bytes(line[from..line.len()])
+}
+
+/// Takes apart a line made by `label`: the job, and what it printed. The job is `""` for other
+/// lines. None that systemd-build itself logs looks like one, but a command can print it.
+priv fn unlabel(text: str) -> (str, str) {
+    let at = text.find(MARK) ?? return ("", text.clone())
+    if !systemd_build.job.is_job_name(text[0..at]) { return ("", text.clone()) }
+    (text[0..at].clone(), text[at + MARK.len()..text.len()].clone())
+}

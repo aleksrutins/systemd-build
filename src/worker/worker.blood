@@ -1,0 +1,69 @@
+/// The jobs of a parallel build, as child processes. Their output goes through this one, which
+/// says on each line whose it is. They stay in the build's unit, so its limits hold for all of them
+/// together, and stopping it stops them.
+namespace systemd_build.worker
+
+pub layer Child: systemd_build.job.Runner needs { std.sys.Process, std.sys.Stdio } {
+    fn run(spec: systemd_build.spec.Spec, id: str, work: str, name: str, docker: bool) -> bool {
+        try {
+            let cmd = std.sys.command(std.sys.Process.self_path()?)
+            std.sys.arg(mut cmd, "run-job")
+            if docker { std.sys.arg(mut cmd, "--docker") }
+            for a in ["--", spec.text(), id.clone(), work.clone(), name.clone()] { std.sys.arg(mut cmd, a) }
+            match follow(cmd, name)? {
+                .Code { code } if code == 0 => true,
+                // It has said why.
+                .Code { code } if code == 1 => false,
+                .Code { code } => say(name, "the job’s process exited with status $code"),
+                .Signal { number } => say(name, "the job’s process was killed by signal $number"),
+                .Unknown => say(name, "the job’s process ended abnormally"),
+            }
+        } catch {
+            std.sys.IoError { kind, .. } => say(name, "can't run the job: $kind"),
+        }
+    }
+}
+
+/// Logs why the job failed, on its behalf.
+priv fn say(name: str, why: str) -> bool needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    systemd_build.systemd.journal.label(mut out, name, std.bytes.of_str("<3>${systemd_build.systemd.journal.write(.Error { msg: why.clone() })}"))
+    std.sys.Stdio.eprintln(std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out)))
+    false
+}
+
+/// Runs `cmd` and passes on what it prints, labelled, until it exits.
+priv fn follow(cmd: std.sys.Command, name: str) -> std.sys.Exit needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: false, reset_sigpipe: false }
+    let child = std.sys.spawn_io(cmd, options)?
+    let relayed = try relay(mut child, name)
+    let exit = child.wait()?
+    relayed?
+    exit
+}
+
+/// What can still be in the pipe when the job has exited.
+priv const PIPE: u64 = 1_048_576
+
+priv fn relay(mut child: std.sys.IoChild, name: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let lines = Lines.of(name)
+    let chunk = std.bytes.Bytes.new()
+    // A process that a step left behind can hold the pipe open, so its end isn't waited for.
+    let exited = false
+    let late: u64 = 0
+    while late < PIPE {
+        chunk.clear()
+        let got = try { child.read_stdout_within(mut chunk, if exited { 0u64 } else { 200_000_000u64 })? } catch {
+            std.sys.IoError { kind, .. } if kind is .TimedOut => {
+                if exited { break }
+                exited = child.try_wait()?.is_some()
+                continue
+            },
+            _ => ?,
+        }
+        if got == 0 { break }
+        if exited { late += got }
+        lines.add(chunk)?
+    }
+    lines.finish()?
+}

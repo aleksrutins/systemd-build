@@ -13,5 +13,10 @@ pub struct Entry {
     pub notice: bool,
     /// What a notice says happened, if it is one that matters here.
     pub event: Option<systemd_build.event.Event>,
+    /// The job of a parallel build that the line's label names, or `""`. In any other build, a line
+    /// can look labelled by chance.
+    pub job: str,
     pub text: str,
+    /// `text` without the label.
+    pub said: str,
 }

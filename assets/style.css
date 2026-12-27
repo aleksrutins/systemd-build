@@ -5,7 +5,7 @@
 :root {
   --display: "Red Hat Display", "Avenir Next", sans-serif;
   --mono: "Red Hat Mono", ui-monospace, Menlo, monospace;
-  --side: clamp(16px, 3.4vw, 48px);
+  --side: clamp(16px, 4vw, 48px);
 }
 
 /* Every colour, named by role: light-dark(light value, dark value) */
@@ -83,6 +83,8 @@ code, pre { font-family: var(--mono); font-size: 14px; }
 h1, h2, p, dl, dd, ul, pre { margin: 0; padding: 0; }
 ul { list-style: none; }
 main { padding: 32px var(--side) 56px; display: flex; flex-direction: column; gap: 20px; }
+main:first-child { padding-top: 24px; } /* a page without a header */
+main:has(> .between) { padding-top: 36px; gap: 24px; }
 p { max-width: 70ch; }
 .quiet { color: var(--muted); }
 .section { font: 700 24px/1.3 var(--display); }
@@ -93,6 +95,8 @@ p { max-width: 70ch; }
 .icon .line { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .icon .fill { fill: currentColor; }
 .icon .cut { stroke: var(--page); stroke-width: 2; }
+.icon.waiting { color: var(--muted); }
+.icon.waiting .line { stroke-dasharray: 3 3.28; }
 .status { display: inline-flex; vertical-align: top; align-items: center; gap: 8px; font-weight: 600; color: var(--ok); }
 .status.failed, .icon.failed { color: var(--fail); }
 .status.running, .icon.running { color: var(--run); }
@@ -133,15 +137,25 @@ p { max-width: 70ch; }
 :root:not([data-theme]) .theme, [data-theme="dark"] .to-dark, [data-theme="light"] .to-light { display: none; }
 
 /* Page header, in the colour of the result */
-header { display: flex; flex-direction: column; gap: 10px; padding: 24px var(--side) 32px; background: var(--band-ok); color: var(--on-band); }
-header.failed { background: var(--band-fail); }
-header.running { background: var(--band-run); }
-header.cancelled { background: var(--band-cancel); }
+header { display: flex; flex-direction: column; gap: 10px; padding: 24px var(--side) 32px; --band: var(--band-ok); background: var(--band); color: var(--on-band); }
+header.failed { --band: var(--band-fail); }
+header.running { --band: var(--band-run); }
+header.cancelled { --band: var(--band-cancel); }
 header a { align-self: flex-start; margin-bottom: 10px; color: var(--on-band); font-weight: 500; }
 header a:hover { color: var(--on-band-hover); }
 header :focus-visible { outline-color: var(--on-band); }
 header h1 { max-width: 24ch; font: 700 clamp(30px, 4.4vw, 52px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
-header p { font-size: 18px; }
+header p, .lead { font-size: 18px; }
+
+/* Jobs of a build. On the band, an icon is told by its shape; on the open tab it has its colour too. */
+.tabs { display: flex; gap: 4px; margin: 10px 0 -32px; overflow-x: auto; scrollbar-width: thin; }
+.tabs a { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; padding: 0 14.5px; border: 1.5px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; text-decoration: none; white-space: nowrap; }
+.tabs a:not([aria-current]):hover { border-color: var(--on-band-hover); }
+.tabs a:focus-visible { outline-offset: -4px; }
+.tabs a:not([aria-current]) .icon { color: inherit; }
+.tabs a:not([aria-current]) .cut { stroke: var(--band); }
+.tabs a[aria-current] { background: var(--page); color: var(--link); font-weight: 600; }
+.tabs a[aria-current]:focus-visible { outline-color: var(--run); }
 
 /* Lists of builds */
 .failing { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
@@ -153,15 +167,17 @@ header p { font-size: 18px; }
 .branches a:hover { background: var(--tint); color: var(--link); }
 .branches [aria-current], .button, .tools button { border-color: var(--action); background: var(--action); color: var(--on-action); }
 .branches [aria-current]:hover, .button:hover { border-color: var(--action-hover); background: var(--action-hover); color: var(--on-action); }
-.copy { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--theme); cursor: pointer; }
-.copy:hover { box-shadow: inset 0 0 0 1.5px var(--theme); }
+.copy { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--link); cursor: pointer; }
+.copy:hover { box-shadow: inset 0 0 0 1.5px var(--link); }
 .copy[data-result] .idle, .copy:not([data-result="copied"]) .copied, .copy:not([data-result="refused"]) .refused { display: none; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
-.scroll table { min-width: 860px; }
+.scroll table { min-width: 900px; }
+.scroll .all { min-width: 960px; }
 thead th { padding: 0 16px 10px 0; border-bottom: 2px solid var(--line-strong); color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; }
 thead td { border-bottom: 2px solid var(--line-strong); }
 thead .wide { width: 36%; }
-tbody th, tbody td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+.all .wide { width: 29%; }
+tbody th, tbody td { padding: 14px 16px 14px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
 tbody th { font-weight: 500; overflow-wrap: anywhere; }
 tbody th code { display: block; color: var(--muted); font-weight: 400; }
 tbody tr:hover { background: var(--tint); }
@@ -169,14 +185,46 @@ tbody tr:hover { background: var(--tint); }
 .num, time { font-variant-numeric: tabular-nums; }
 .num { white-space: nowrap; }
 .files tbody th, .files tbody td { padding: 6px 16px 6px 0; }
+.files th span { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
 .files .end { padding-right: 0; }
 .files .quiet { white-space: nowrap; }
 .files .end div { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* When the jobs of a build ran, on one scale of time */
+.waterfall { --name: 232px; --took: 148px; --axis: 32px; position: relative; margin-bottom: 12px; padding-top: var(--axis); border-bottom: 2px solid var(--line-strong); }
+.waterfall::before { content: ""; position: absolute; inset: calc(var(--axis) - 2px) 0 auto; border-top: 2px solid var(--line-strong); }
+.scale { position: absolute; inset: 0 var(--took) 0 var(--name); pointer-events: none; }
+.scale span { position: absolute; top: 0; bottom: 0; padding-left: 6px; border-left: 1px solid var(--line); color: var(--muted); font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.scale.now { top: var(--axis); }
+.scale.now span { border-left: 2px solid var(--run); }
+.lanes { position: relative; }
+.lane { display: grid; grid-template-columns: var(--name) minmax(0, 1fr) var(--took); align-items: center; height: 56px; color: var(--ink); text-decoration: none; }
+a.lane:hover { background: var(--tint); color: var(--ink); }
+.job { display: flex; align-items: center; gap: 12px; min-width: 0; line-height: 1.35; }
+.job > span { min-width: 0; }
+.job > b { padding-left: 30px; }
+.job b { font-weight: 600; }
+.job span b, .job span span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job span b { color: var(--link); }
+a.lane:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.job span span { color: var(--muted); font-size: 14px; }
+.track { position: relative; height: 24px; }
+.track > span { position: absolute; top: 0; bottom: 0; display: flex; gap: 1px; min-width: 2px; border-radius: 3px; overflow: hidden; }
+.track .ok { background: var(--step-ok); }
+.track .failed { background: var(--band-fail); color: var(--on-band); }
+.track .running { background: var(--band-run); color: var(--on-band); }
+.track .waiting { background: var(--step-wait); }
+/* A name that doesn't fit whole wraps to a second line, which is cut off. */
+.track > span > span { flex: 1 0 0; display: flex; flex-wrap: wrap; align-content: flex-start; min-width: 0; overflow: hidden; }
+.track > span > span::before { content: ""; width: 0; height: 24px; }
+.track > span > span > span { flex: none; padding: 0 6px; font-size: 14px; line-height: 24px; white-space: nowrap; }
+.took { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* One build */
 .columns { display: flex; flex-wrap: wrap; gap: 32px 64px; padding-bottom: 12px; }
 .columns section { flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .columns section:first-child { flex: 2 1 480px; }
+.columns section > * + .section { margin-top: 16px; }
 .columns pre { padding: 14px 16px; background: var(--tint); line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 dl { display: flex; flex-direction: column; gap: 8px; }
 dl div { display: flex; gap: 16px; }
@@ -189,7 +237,7 @@ dd { min-width: 0; overflow-wrap: anywhere; }
 .check input { width: 20px; height: 20px; margin: 0; accent-color: var(--action); }
 .tools output { margin-left: auto; color: var(--muted); }
 .strip { display: flex; flex-wrap: wrap; gap: 3px; }
-.strip a { flex: 1 0 0; min-width: 96px; min-height: 56px; padding: 6px 12px; border-radius: 3px; background: var(--step-ok); color: var(--ink); line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
+.strip a { flex: 1 0 0; min-width: 112px; min-height: 56px; padding: 6px 12px; border-radius: 3px; background: var(--step-ok); color: var(--ink); line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
 .strip a:hover { box-shadow: inset 0 0 0 2px var(--action); }
 .strip b, .strip span { display: block; }
 .strip b { font-weight: 600; }
@@ -216,4 +264,8 @@ mark { background: var(--mark); color: var(--on-mark); }
   .side { display: none; }
   .bar { display: block; }
   .shell { min-height: 0; }
+  .waterfall { --name: 0px; --took: 0px; }
+  .lane { grid-template: 44px 24px / minmax(0, 1fr) auto; row-gap: 4px; align-content: center; height: 88px; }
+  .track { grid-area: 2 / 1 / 3 / 3; }
+  .took { grid-area: 1 / 2; }
 }

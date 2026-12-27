@@ -34,6 +34,17 @@ const form = document.getElementById("filter");
 const follow = document.querySelector("#follow input");
 let latest = 0;
 
+// What the page is: a build's page becomes a waterfall when its jobs are known, and a job's tab gets
+// its log when the job starts.
+const kind = (page) => ["waterfall", "filter"].find((id) => page.getElementById(id)) ?? "";
+
+// The open tab can be outside a narrow screen.
+function showTab() {
+  const tabs = document.querySelector(".tabs");
+  const tab = tabs?.querySelector("[aria-current]");
+  if (tab) tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - 16;
+}
+
 // Fetches this page again, as the address bar has it, and swaps in the parts that changed.
 async function refresh() {
   const mine = ++latest;
@@ -47,22 +58,24 @@ async function refresh() {
     return; // Offline; the next refresh may work.
   }
   if (mine !== latest) return;
+  if (kind(next) && kind(next) !== kind(document)) return location.reload();
   dress(next);
   for (const old of document.querySelectorAll("[data-refresh]")) {
     const fresh = next.getElementById(old.id);
     if (!fresh || fresh.isEqualNode(old)) continue;
     const focused = old.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+    const scrolled = old.querySelector(".tabs")?.scrollLeft;
     old.replaceWith(fresh);
+    if (scrolled) fresh.querySelector(".tabs").scrollLeft = scrolled;
     if (focused) fresh.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus();
   }
   dress(document);
   if (next.body.dataset.result) document.body.dataset.result = next.body.dataset.result;
-  const live = "live" in next.body.dataset;
-  if (follow?.checked && live) scrollTo(0, document.body.scrollHeight);
-  if (!live) {
-    delete document.body.dataset.live;
-    if (follow) follow.parentElement.hidden = true;
-  }
+  // A job can end before its build does.
+  const growing = next.getElementById("follow");
+  if (follow?.checked && growing) scrollTo(0, document.body.scrollHeight);
+  if (follow && !growing) follow.parentElement.hidden = true;
+  if (!("live" in next.body.dataset)) delete document.body.dataset.live;
 }
 
 function show(url) {
@@ -110,9 +123,10 @@ document.addEventListener("click", async (e) => {
 });
 
 dress(document);
+showTab();
 (async () => {
   for (;;) {
-    await new Promise((done) => setTimeout(done, form ? 2000 : 5000));
+    await new Promise((done) => setTimeout(done, document.body.dataset.result ? 2000 : 5000));
     if (!("live" in document.body.dataset)) return;
     if (!document.hidden) await refresh();
   }

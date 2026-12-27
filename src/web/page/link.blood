@@ -6,10 +6,14 @@ pub fn project_url(repo: str) -> str {
     "/projects/${std.text.join(parts, "/")}"
 }
 
-pub fn build_url(id: str, filter: Filter) -> str {
+/// The page of a build's job.
+pub fn job_url(id: str, job: str) -> str { "/builds/$id/jobs/${systemd_build.url.encode(job)}" }
+
+/// The page `url` with its log narrowed to `filter`.
+pub fn filter_url(url: str, filter: Filter) -> str {
     let query: Vec<str> = []
     if !filter.text.is_empty() { query.push("q=${systemd_build.url.encode(filter.text)}") }
     if filter.step is .Some(step) { query.push("step=$step") }
     if filter.near { query.push("near=on") }
-    if query.is_empty() { "/builds/$id" } else { "/builds/$id?${std.text.join(query, "&")}" }
+    if query.is_empty() { url.clone() } else { "$url?${std.text.join(query, "&")}" }
 }

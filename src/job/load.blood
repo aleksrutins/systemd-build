@@ -3,20 +3,20 @@ namespace systemd_build.job
 /// Names a build file can have; the first one found counts.
 priv fn file_names() -> Vec<str> { ["build.yml", "build.json"] }
 
-priv fn parse_file(file: Option<File>) -> Option<Job> fails { systemd_build.Failed } {
+priv fn parse_file(file: Option<File>) -> Option<Plan> fails { systemd_build.Failed } {
     let .Some(found) = file else { return .None }
     try { .Some(parse(found.text)?) } catch {
         systemd_build.Failed { msg } => fail systemd_build.Failed { msg: "${found.name}: $msg" },
     }
 }
 
-/// The job at `rev` of the repository in `dir`; `.None` when that commit has no build file.
-priv fn load(dir: str, rev: str) -> Option<Job> needs { Git } fails { systemd_build.Failed } {
+/// The plan at `rev` of the repository in `dir`; `.None` when that commit has no build file.
+priv fn load(dir: str, rev: str) -> Option<Plan> needs { Git } fails { systemd_build.Failed } {
     parse_file(Git.read(dir, rev, file_names())?)?
 }
 
-/// The job at `git_ref` of a repository that isn't cloned.
-priv fn load_remote(repos: str, url: str, git_ref: str) -> Option<Job> needs { Git } fails { systemd_build.Failed } {
+/// The plan at `git_ref` of a repository that isn't cloned.
+priv fn load_remote(repos: str, url: str, git_ref: str) -> Option<Plan> needs { Git } fails { systemd_build.Failed } {
     parse_file(Git.read_remote(repos, url, git_ref, file_names())?)?
 }
 

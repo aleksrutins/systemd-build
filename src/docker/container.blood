@@ -6,10 +6,10 @@ priv const WORKSPACE: str = "/workspace"
 /// Starts one idle container for the whole job, so what one step installs the next can use, and
 /// copies the workspace in, so the container never holds a mount of the host. The copy keeps its
 /// owner from the host, so Git is told to trust its `clones`: steps run as root, who doesn't own them.
-priv fn start_container(run_args: Vec<str>, spec: systemd_build.spec.Spec, image: str, work: str, clones: Vec<str>) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+priv fn start_container(run_args: Vec<str>, spec: systemd_build.spec.Spec, job: str, image: str, work: str, clones: Vec<str>) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
     let argv: Vec<str> = [
         "docker", "run", "--detach", "--init", "--user=0:0", "--workdir=$WORKSPACE", "--entrypoint=sleep",
-        "--log-driver=none", "--label", label(spec),
+        "--log-driver=none", "--label", label(spec), "--label", job_label(job),
     ]
     for a in trust_args(clones) { argv.push(a.clone()) }
     for a in run_args { argv.push(a.clone()) }
@@ -32,10 +32,15 @@ priv fn trust_args(clones: Vec<str>) -> Vec<str> {
 
 priv fn label(spec: systemd_build.spec.Spec) -> str { "systemd-build=${spec.text()}" }
 
-/// Removes this job's containers. The unit also runs this after a build ends, however it ended.
-pub fn remove_containers(spec: systemd_build.spec.Spec) needs { std.sys.Process, std.sys.Stdio } {
+priv fn job_label(job: str) -> str { "systemd-build-job=$job" }
+
+/// Removes the containers of one job in a parallel build, or with `""` all that a build has. The unit
+/// also runs this after a build ends, however it ended.
+pub fn remove_containers(spec: systemd_build.spec.Spec, job: str) needs { std.sys.Process, std.sys.Stdio } {
     try {
-        for id in systemd_build.process.capture(["docker", "ps", "--all", "--quiet", "--filter", "label=${label(spec)}"], "")?.lines() {
+        let list: Vec<str> = ["docker", "ps", "--all", "--quiet", "--filter", "label=${label(spec)}"]
+        if !job.is_empty() { for a in ["--filter", "label=${job_label(job)}"] { list.push(a.clone()) } }
+        for id in systemd_build.process.capture(list, "")?.lines() {
             let _ = systemd_build.process.capture(["docker", "rm", "--force", "--volumes", id.clone()], "")?
         }
     } catch {

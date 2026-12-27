@@ -1,0 +1,69 @@
+namespace systemd_build.web.page
+
+/// A build whose lines came one second apart, each with its job or `""`.
+priv fn build_from(lines: [(str, str)]) -> systemd_build.history.Build {
+    let entries: Vec<systemd_build.history.Entry> = []
+    let at: i64 = 0
+    for (job, said) in lines {
+        let text = if job.is_empty() { said.clone() } else { "$job | $said" }
+        entries.push(systemd_build.history.Entry { at, spec: "app:main", invocation: "i", unit: "build@app:main.service", boot: "b", notice: true, job: job.clone(), event: systemd_build.systemd.journal.read(said), text, said: said.clone() })
+        at += 1_000_000
+    }
+    systemd_build.history.builds_of(entries, "b")[0].clone()
+}
+
+/// `test` has started; `pack/x64` waits for it.
+priv fn started() -> Vec<(str, str)> {
+    [("", "==> cloning app:main"), ("", "==> job test"), ("", "==> job pack/x64 after test"), ("test", "==> preparing the workspace"), ("test", "==> step unit"), ("test", "$$ npm test")]
+}
+
+test "shows running and waiting jobs" {
+    let b = build_from(started())
+    let page = waterfall_page([b.clone()], b, [], 13_000_000)?.into_str()
+    assert page.contains("Running test. Started 13 s ago.") && page.contains("10 s so far") && page.contains("Waiting for test")
+    assert page.contains("class=\"scale now\"") && page.contains("title=\"unit, 9 s so far\"")
+    assert page.contains("href=\"/builds/i-0/jobs/pack%2Fx64\"")
+    let tab = job_page([b.clone()], b, b.jobs[1], [], [], Filter { text: "", step: .None, near: false }, 13_000_000)?.into_str()
+    assert tab.contains("starts when test has succeeded.") && !tab.contains("id=\"filter\"")
+}
+
+test "says which job failed and what that stopped" {
+    let lines = started()
+    for (job, said) in [("test", "error: sh exited with status 1"), ("", "==> job pack/x64 (did not run)"), ("", "error: the job test failed")] { lines.push((job.clone(), said.clone())) }
+    let b = build_from(lines)
+    let page = waterfall_page([b.clone()], b, [], 0)?.into_str()
+    assert page.contains("1 of 2 jobs failed.") && page.contains("Needs test, which failed") && !page.contains("class=\"scale now\"")
+    assert page.contains("in the step unit: sh exited with status 1. The job pack/x64 needs it, so it did not run.")
+    let tab = job_page([b.clone()], b, b.jobs[0], [], [], Filter { text: "", step: .Some(1), near: false }, 0)?.into_str()
+    assert tab.contains("<pre>$$ npm test</pre>") && tab.contains("action=\"/builds/i-0/jobs/test\"") && tab.contains("only when every step of this job succeeds")
+    assert job_summary(b, b.jobs[1], 0) == "did not run, because it needs test, which failed."
+}
+
+test "blames no job for one that a cancelled build never got to" {
+    let lines = started()
+    lines.push(("", "==> ended: signal"))
+    let b = build_from(lines)
+    assert job_state(b, b.jobs[0]) == .Cancelled && job_state(b, b.jobs[1]) == .NotRun
+    assert job_summary(b, b.jobs[0], 0) == "was cancelled in the step unit after 3 s." && job_summary(b, b.jobs[1], 0) == "did not run."
+    assert waterfall_page([b.clone()], b, [], 0)?.into_str().contains("The build was cancelled. Not run: pack/x64.")
+}
+
+test "gives each job its own artifacts" {
+    let lines = started()
+    for (job, said) in [("test", "==> finished"), ("pack/x64", "==> preparing the workspace"), ("pack/x64", "==> artifact a.tgz"), ("pack/x64", "==> finished"), ("", "==> finished")] { lines.push((job.clone(), said.clone())) }
+    let b = build_from(lines)
+    let artifacts: Vec<systemd_build.artifact.Artifact> = [systemd_build.artifact.Artifact { name: "pack%2Fx64/a.tgz", size: 1 }]
+    let page = waterfall_page([b.clone()], b, artifacts, 0)?.into_str()
+    assert page.contains("a.tgz<span>pack/x64</span>") && page.contains("/builds/i-0/artifacts/pack%252Fx64%2Fa.tgz") && page.contains("i-0/pack%2Fx64/a.tgz\"")
+    assert files_of(artifacts, "pack").is_empty() && files_of(artifacts, "pack/x64").len() == 1
+    assert job_summary(b, b.jobs[1], 0) == "succeeded in 2 s. It started 7 s into the build, when test had succeeded."
+}
+
+test "marks round times on the scale" {
+    assert tick_step(1_000_000) == 1_000_000 && tick_step(26_000_000) == 10_000_000 && tick_step(99_000_000) == 30_000_000
+    assert tick_step(3_600_000_000) == 1_200_000_000 && tick_step(36_000_000_000) == 7_200_000_000
+}
+
+test "lists names" {
+    assert and_list([]) == "" && and_list(["a"]) == "a" && and_list(["a", "b"]) == "a and b" && and_list(["a", "b", "c"]) == "a, b and c"
+}

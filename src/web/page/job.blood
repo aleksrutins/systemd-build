@@ -1,0 +1,66 @@
+namespace systemd_build.web.page
+
+/// The tab of the job `j` of `b`. `log` is the job's own.
+pub fn job_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, j: systemd_build.history.Job, log: Vec<systemd_build.history.LogLine>, artifacts: Vec<systemd_build.artifact.Artifact>, filter: Filter, now: i64) -> html.Html fails { html.Error } {
+    let (result, facts, rest) = if j.run is .Some(run) {
+        (outcome(run, files_of(artifacts, j.name), j.name, "")?, details(run, .Some(j.clone()))?, log_section(run, job_url(b.id, j.name), log, filter, now)?)
+    } else {
+        let why = if job_state(b, j) == .NotRun { "A job that did not run has none." } else { "Artifacts appear here when every step of this job has finished." }
+        // Nothing is known yet that the build itself doesn't tell.
+        let alike = systemd_build.history.Build { jobs: [], ..b.clone() }
+        (html.strict"""
+        <h2 class="section">Artifacts</h2>
+        <p>$why</p>
+        """?, details(alike, .Some(j.clone()))?, html.Html.empty())
+    }
+    page("${j.name} – ${title(b)}", builds, .Some(b.spec.repo.clone()), b.state == .Running, state_class(b.state), html.strict"""
+    ${build_header(b, tabs(b, j.name)?, now)?}
+    <main>
+        <p class="lead" id="job" data-refresh><strong>${j.name}</strong> ${job_summary(b, j, now)}</p>
+        <div class="columns" id="about" data-refresh>
+            <section>
+                $result
+            </section>
+            <section>
+                $facts
+            </section>
+        </div>
+        $rest
+    </main>
+    """?)?
+}
+
+/// How the job is doing, as the rest of a sentence that starts with its name.
+priv fn job_summary(b: systemd_build.history.Build, j: systemd_build.history.Job, now: i64) -> str {
+    let long = duration(job_length(b, j, now))
+    let state = job_state(b, j)
+    if j.run is .Some(run) {
+        let phase = run.phases[run.current].clone()
+        let started = started_after(b, j)
+        return match state {
+            .Succeeded => "succeeded in $long.$started",
+            .Cancelled => "was cancelled${place_of(phase)} after $long.$started",
+            .Failed => "failed${place_of(phase)} after $long.$started",
+            _ => if phase.is_step { "is running the step ${phase.name}. It started $long ago." } else { "is running. It started $long ago." },
+        }
+    }
+    if state == .NotRun {
+        let why = blocker(b, j)
+        return if why.is_empty() { "did not run." } else { "did not run, because it needs $why." }
+    }
+    let awaits = awaited(b, j)
+    if awaits.is_empty() { "starts in a moment." } else { "starts when ${and_list(awaits)} ${if awaits.len() == 1 { "has" } else { "have" }} succeeded." }
+}
+
+/// When a job with dependencies started, and which of them it had been waiting for.
+priv fn started_after(b: systemd_build.history.Build, j: systemd_build.history.Job) -> str {
+    let last = ""
+    let end: i64 = 0
+    for other in b.jobs {
+        if j.depends.contains(other.name) && b.phases[other.phase].end >= end {
+            last = other.name.clone()
+            end = b.phases[other.phase].end
+        }
+    }
+    if last.is_empty() { "" } else { " It started ${duration(b.phases[j.phase].start - b.start)} into the build, when $last had succeeded." }
+}

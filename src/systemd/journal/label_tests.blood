@@ -1,0 +1,24 @@
+namespace systemd_build.systemd.journal
+
+priv fn labelled(line: str) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    label(mut out, "build/x64", std.bytes.of_str(line))
+    out.to_str()?
+}
+
+test "labels lines and reads them back" {
+    assert labelled("hello")? == "build/x64 | hello"
+    assert labelled("<5>==> finished")? == "<5>build/x64 | ==> finished"
+    assert labelled("")? == "build/x64 | " && labelled("<9>x")? == "build/x64 | <9>x"
+    let (job, said) = unlabel("build/x64 | a | b")
+    assert job == "build/x64" && said == "a | b"
+    let (none, all) = unlabel("two words | b")
+    assert none.is_empty() && all == "two words | b"
+}
+
+test "never takes its own lines for labelled ones" {
+    for line in ["$$ cat a | grep b", "==> step a | b", "error: a | b"] {
+        let (job, _) = unlabel(line)
+        assert job.is_empty()
+    }
+}

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Runs in the virtual machine: test/e2e.sh with the files that test/e2e-vm.sh put on the disk "in".
+# Its output goes to hvc0 and its exit status to the disk "result"; then the machine is done.
+exec >/dev/hvc0 2>&1
+stty -F /dev/hvc0 raw -echo # while it is open, or the setting is lost
+mkdir /opt/e2e
+tar -C /opt/e2e -xf /dev/disk/by-id/virtio-in
+E2E_THROWAWAY_MACHINE=1 /opt/e2e/test/e2e.sh /opt/e2e
+echo $? >/dev/disk/by-id/virtio-result
+sync
+systemctl --force poweroff

@@ -9,8 +9,8 @@ pub fn post_receive(updates: str, repo: Option<str>, branch: Option<str>) needs 
         let pushed: view str = words[2][11..words[2].len()]
         if branch is .Some(only) && only != pushed { continue }
         if words[1].replace("0", "").is_empty() { continue } // the branch was deleted
-        if load("", words[1])? is .Some(job) {
-            Units.start(systemd_build.spec.parse("$name:$pushed")?, job.image is .Some(_), false)?
+        if load("", words[1])? is .Some(plan) {
+            Units.start(systemd_build.spec.parse("$name:$pushed")?, plan.image() is .Some(_), false)?
         }
     }
 }

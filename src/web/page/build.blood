@@ -1,15 +1,43 @@
 namespace systemd_build.web.page
 
 pub fn build_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, log: Vec<systemd_build.history.LogLine>, artifacts: Vec<systemd_build.artifact.Artifact>, filter: Filter, now: i64) -> html.Html fails { html.Error } {
-    let live = b.state == .Running
-    let url = "/builds/${b.id}"
+    page(title(b), builds, .Some(b.spec.repo.clone()), b.state == .Running, state_class(b.state), html.strict"""
+    ${build_header(b, html.Html.empty(), now)?}
+    <main>
+        <div class="columns" id="about" data-refresh>
+            <section>
+                ${outcome(b, artifacts, "", last_took(builds, b))?}
+            </section>
+            <section>
+                ${details(b, .None)?}
+            </section>
+        </div>
+        ${log_section(b, "/builds/${b.id}", log, filter, now)?}
+    </main>
+    """?)?
+}
+
+/// The top of every page about `b`. `tabs` is empty unless it has jobs.
+priv fn build_header(b: systemd_build.history.Build, tabs: html.Html, now: i64) -> html.Html fails { html.Error } {
+    html.strict"""
+    <header class="${state_class(b.state)}" id="head" data-refresh>
+        <a href="${project_url(b.spec.repo)}">All ${b.spec.repo} builds</a>
+        <h1>${title(b)}</h1>
+        <p>${summary(b, now)?}</p>
+        $tabs
+    </header>
+    """?
+}
+
+/// The log of `b`, which can be a job, and what narrows it. `url` is the page it is on.
+priv fn log_section(b: systemd_build.history.Build, url: str, log: Vec<systemd_build.history.LogLine>, filter: Filter, now: i64) -> html.Html fails { html.Error } {
     let step = if filter.step is .Some(s) {
         html.strict"""
         <input type="hidden" name="step" value="$s">
         """?
     } else { html.Html.empty() }
     let near = html.flag("checked", filter.near)
-    let follow = if live {
+    let follow = if b.state == .Running {
         html.strict"""
         <label class="check" id="follow" hidden>
             <input type="checkbox" checked>
@@ -19,39 +47,24 @@ pub fn build_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.his
     } else { html.Html.empty() }
     // `html.strict` refuses tags in a `noscript`. This is constant, so it is safe as it is.
     let button = html.Html.raw_trusted("<noscript><button>Filter</button></noscript>")
-    page(title(b), builds, .Some(b.spec.repo.clone()), live, state_class(b.state), html.strict"""
-    <header class="${state_class(b.state)}" id="head" data-refresh>
-        <a href="${project_url(b.spec.repo)}">All ${b.spec.repo} builds</a>
-        <h1>${title(b)}</h1>
-        <p>${summary(b, now)?}</p>
-    </header>
-    <main>
-        <div class="columns" id="about" data-refresh>
-            <section>
-                ${outcome(b, artifacts)?}
-            </section>
-            <section>
-                ${details(b)?}
-            </section>
-        </div>
-        <form class="tools" id="filter" action="$url" method="get">
-            <h2 class="section">Log</h2>
-            <label class="search">
-                Filter
-                <input type="search" name="q" value="${filter.text}" placeholder="Text in a line" autocomplete="off" spellcheck="false">
-            </label>
-            <label class="check">
-                <input type="checkbox" name="near" value="on"$near>
-                Keep nearby lines
-            </label>
-            $step
-            $follow
-            $button
-            <output id="count"></output>
-            <a href="$url/log" download>Download log</a>
-        </form>
-        ${strip(b, filter, now)?}
-        ${log_rows(b, log, filter)?}
-    </main>
-    """?)?
+    html.strict"""
+    <form class="tools" id="filter" action="$url" method="get">
+        <h2 class="section">Log</h2>
+        <label class="search">
+            Filter
+            <input type="search" name="q" value="${filter.text}" placeholder="Text in a line" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="check">
+            <input type="checkbox" name="near" value="on"$near>
+            Keep nearby lines
+        </label>
+        $step
+        $follow
+        $button
+        <output id="count"></output>
+        <a href="$url/log" download>Download log</a>
+    </form>
+    ${strip(b, url, filter, now)?}
+    ${log_rows(b, url, log, filter)?}
+    """?
 }

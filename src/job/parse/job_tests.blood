@@ -4,8 +4,13 @@ priv fn error_of(text: str) -> str {
     try { let _ = parse(text)?; "no error" } catch { systemd_build.Failed { msg } => msg }
 }
 
+/// The job of a build file that has only one.
+priv fn single(text: str) -> Job fails { systemd_build.Failed } {
+    match parse(text)? { .Single { job } => job.clone(), .Parallel { .. } => fail systemd_build.Failed { msg: "parallel" } }
+}
+
 test "parses cid's own build file shape" {
-    let job = parse("sources:\n  - https://h/cid.git\nsteps:\n  - name: build\n    dir: cid\n    branch: main\n    shell: bash\n    commands:\n      - go build -o cid .\n      - true\n  - name: docs\n    commands: [echo hi]\n")?
+    let job = single("sources:\n  - https://h/cid.git\nsteps:\n  - name: build\n    dir: cid\n    branch: main\n    shell: bash\n    commands:\n      - go build -o cid .\n      - true\n  - name: docs\n    commands: [echo hi]\n")?
     assert job.image is .None
     assert job.sources[0] == "https://h/cid.git"
     assert job.steps.len() == 2
@@ -17,18 +22,18 @@ test "parses cid's own build file shape" {
 }
 
 test "accepts JSON, as cid did by default" {
-    let job = parse("{\"sources\": [], \"steps\": [{\"name\": \"a\", \"commands\": [\"echo \\\"x\\\"\"]}]}")?
+    let job = single("{\"sources\": [], \"steps\": [{\"name\": \"a\", \"commands\": [\"echo \\\"x\\\"\"]}]}")?
     assert job.steps[0].commands[0] == "echo \"x\""
 }
 
 test "reads each form of image" {
-    assert parse("image: node:alpine\nsteps: []")?.image is .Some(.Named { name }) && name == "node:alpine"
-    assert parse("image:\n  build: ./ci\nsteps: []")?.image is .Some(.Build { context }) && context == "./ci"
-    assert parse("image:\nsteps: []")?.image is .None
+    assert single("image: node:alpine\nsteps: []")?.image is .Some(.Named { name }) && name == "node:alpine"
+    assert single("image:\n  build: ./ci\nsteps: []")?.image is .Some(.Build { context }) && context == "./ci"
+    assert single("image:\nsteps: []")?.image is .None
 }
 
 test "follows YAML aliases" {
-    let job = parse("steps:\n  - name: a\n    commands: &c [one, two]\n  - name: b\n    commands: *c\n")?
+    let job = single("steps:\n  - name: a\n    commands: &c [one, two]\n  - name: b\n    commands: *c\n")?
     assert job.steps[1].commands[1] == "two"
 }
 
@@ -46,7 +51,7 @@ test "rejects mistakes instead of ignoring them" {
 }
 
 test "reads artifacts" {
-    let job = parse("steps: []\nartifacts:\n  - app/dist/app.tgz\n  - app/report.html\n")?
+    let job = single("steps: []\nartifacts:\n  - app/dist/app.tgz\n  - app/report.html\n")?
     assert job.artifacts.len() == 2 && file_name(job.artifacts[0]) == "app.tgz"
-    assert parse("steps: []")?.artifacts.is_empty()
+    assert single("steps: []")?.artifacts.is_empty()
 }

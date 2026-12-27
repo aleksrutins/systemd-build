@@ -6,11 +6,15 @@ pub struct Room { pub id: str, pub root: str }
 pub service Sandbox {
     /// Why jobs with this image can't run here; `.None` when they can.
     fn refuses(image: Option<Image>) -> Option<str>;
-    /// `clones` are the directories in the workspace that hold a repository.
-    fn open(spec: systemd_build.spec.Spec, image: Option<Image>, checkout: Checkout, clones: Vec<str>) -> Room fails { systemd_build.Failed };
+    /// Builds `image` and writes its ID to the new file `id_file`, for `open` to find in a `.Built` image.
+    fn build_image(image: Image, checkout: Checkout, id_file: str) fails { systemd_build.Failed };
+    /// `job` is the job's name in a parallel build, or `""`. `clones` are the directories in the workspace that hold a repository.
+    fn open(spec: systemd_build.spec.Spec, job: str, image: Option<Image>, checkout: Checkout, clones: Vec<str>) -> Room fails { systemd_build.Failed };
     fn exec(room: Room, shell: str, dir: str, command: str) fails { systemd_build.Failed };
+    /// Copies a file on this machine to the path `to` in the room, whose directory is made if needed.
+    fn copy_in(room: Room, from: str, to: str) fails { systemd_build.Failed };
     /// Copies a file from the room to the path `to` on this machine.
     fn copy_out(room: Room, from: str, to: str) fails { systemd_build.Failed };
     /// Clears up after `open`, also when that failed halfway.
-    fn close(spec: systemd_build.spec.Spec);
+    fn close(spec: systemd_build.spec.Spec, job: str);
 }

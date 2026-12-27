@@ -1,0 +1,23 @@
+namespace systemd_build.web.page
+
+/// Links to the waterfall of `b` and to each of its jobs. `current` is the job shown now, or `""`.
+priv fn tabs(b: systemd_build.history.Build, current: str) -> html.Html fails { html.Error } {
+    let links: Vec<html.Html> = []
+    for j in b.jobs {
+        let state = job_state(b, j)
+        let here = html.attr_if("aria-current", "page", j.name == current)
+        links.push(html.strict"""
+        <a href="${job_url(b.id, j.name)}"$here aria-label="${j.name}, ${job_word(state)}">
+            ${job_icon(state)?}
+            ${j.name}
+        </a>
+        """?)
+    }
+    let here = html.attr_if("aria-current", "page", current.is_empty())
+    html.strict"""
+    <nav class="tabs" aria-label="Jobs">
+        <a href="/builds/${b.id}"$here>Waterfall</a>
+        $links
+    </nav>
+    """?
+}

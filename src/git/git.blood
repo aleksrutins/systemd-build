@@ -11,6 +11,8 @@ pub layer Command: systemd_build.job.Git needs { std.sys.Process, std.sys.Stdio 
         systemd_build.process.exec(["git", "clone", "--recurse-submodules", "-j8", url.clone()], work)?
     }
 
+    fn copy(work: str, repo: str) -> systemd_build.job.Checkout fails { systemd_build.Failed } { copy_checkout(work, repo)? }
+
     fn tip(url: str, branch: str) -> str {
         systemd_build.process.capture(["git", "ls-remote", url.clone(), "refs/heads/$branch"], "") ?? ""
     }

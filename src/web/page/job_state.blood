@@ -1,0 +1,69 @@
+namespace systemd_build.web.page
+
+/// How a job of a parallel build is doing.
+@derive(Copy, Eq)
+priv enum JobState { Waiting, Running, Succeeded, Failed, Cancelled, NotRun }
+
+priv fn job_state(b: systemd_build.history.Build, j: systemd_build.history.Job) -> JobState {
+    match b.phases[j.phase].state {
+        .Waiting => .Waiting,
+        .Running => .Running,
+        .Done => .Succeeded,
+        .Failed => if b.state == .Cancelled && j.run is .Some(run) && run.state == .Cancelled { .Cancelled } else { .Failed },
+        .Skipped | .NotRun => .NotRun,
+    }
+}
+
+/// The names of the jobs that are in `state`.
+priv fn jobs_in(b: systemd_build.history.Build, state: JobState) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in b.jobs { if job_state(b, j) == state { out.push(j.name.clone()) } }
+    out
+}
+
+/// The jobs that `j` depends on and that are in `state`.
+priv fn needs_in(b: systemd_build.history.Build, j: systemd_build.history.Job, state: JobState) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in jobs_in(b, state) { if j.depends.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// What kept `j` from running, such as "test, which failed", or `""` if that was no other job.
+priv fn blocker(b: systemd_build.history.Build, j: systemd_build.history.Job) -> str {
+    let failed = needs_in(b, j, .Failed)
+    if !failed.is_empty() { return "${and_list(failed)}, which failed" }
+    let missed = needs_in(b, j, .NotRun)
+    if b.state == .Cancelled || missed.is_empty() { "" } else { "${and_list(missed)}, which did not run" }
+}
+
+/// The jobs that `j` still waits for.
+priv fn awaited(b: systemd_build.history.Build, j: systemd_build.history.Job) -> Vec<str> {
+    let done = needs_in(b, j, .Succeeded)
+    let out: Vec<str> = []
+    for name in j.depends { if !done.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// How long `j` has run, or ran.
+priv fn job_length(b: systemd_build.history.Build, j: systemd_build.history.Job, now: i64) -> i64 {
+    let p = b.phases[j.phase].clone()
+    if p.state == .Running { now - p.start } else { p.end - p.start }
+}
+
+priv fn job_word(state: JobState) -> str {
+    match state { .Waiting => "waiting", .Running => "running", .Succeeded => "succeeded", .Failed => "failed", .Cancelled => "cancelled", .NotRun => "did not run" }
+}
+
+priv fn job_icon(state: JobState) -> html.Html fails { html.Error } {
+    match state {
+        .Running => icon(.Running)?,
+        .Succeeded => icon(.Succeeded)?,
+        .Failed => icon(.Failed)?,
+        .Cancelled | .NotRun => icon(.Cancelled)?,
+        .Waiting => html.strict"""
+            <svg class="icon waiting" aria-hidden="true" viewBox="0 0 18 18">
+                <circle cx="9" cy="9" r="8" class="line"/>
+            </svg>
+            """?,
+    }
+}

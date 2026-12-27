@@ -7,6 +7,8 @@ priv fn table(builds: Vec<systemd_build.history.Build>, counts: Vec<u64>, with_p
         <th scope="col">Project</th>
         """?
     } else { html.Html.empty() }
+    // With one column more, the table of all projects has its own widths.
+    let all = if with_project { "all" } else { "one" }
     let rows: Vec<html.Html> = []
     for i in 0..builds.len() {
         let b = builds[i].clone()
@@ -35,7 +37,7 @@ priv fn table(builds: Vec<systemd_build.history.Build>, counts: Vec<u64>, with_p
     }
     html.strict"""
     <div class="scroll">
-        <table>
+        <table class="$all">
             <thead>
                 <tr>
                     <th scope="col">Result</th>

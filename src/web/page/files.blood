@@ -1,0 +1,54 @@
+namespace systemd_build.web.page
+
+/// The artifacts of the job `job`.
+priv fn files_of(artifacts: Vec<systemd_build.artifact.Artifact>, job: str) -> Vec<systemd_build.artifact.Artifact> {
+    let out: Vec<systemd_build.artifact.Artifact> = []
+    for a in artifacts { if a.name.starts_with("${systemd_build.url.encode(job)}/") { out.push(a.clone()) } }
+    out
+}
+
+/// A table of `artifacts`. For a build with jobs, it says which job each is from, in the jobs' order.
+priv fn file_table(b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>) -> html.Html fails { html.Error } {
+    let rows: Vec<html.Html> = []
+    if b.jobs.is_empty() { for a in artifacts { rows.push(file_row(b, a, "")?) } }
+    for j in b.jobs { for a in files_of(artifacts, j.name) { rows.push(file_row(b, a, j.name)?) } }
+    html.strict"""
+    <table class="files">
+        <thead>
+            <tr>
+                <th scope="col">File</th>
+                <th scope="col">Size</th>
+                <td></td>
+            </tr>
+        </thead>
+        <tbody>
+            $rows
+        </tbody>
+    </table>
+    """?
+}
+
+/// `job` is named under the file, unless it is `""`.
+priv fn file_row(b: systemd_build.history.Build, a: systemd_build.artifact.Artifact, job: str) -> html.Html fails { html.Error } {
+    let name = systemd_build.job.file_name(a.name)
+    let (from, called) = if job.is_empty() { (html.Html.empty(), name.clone()) } else { (html.strict"<span>$job</span>"?, "$name of $job") }
+    let path = systemd_build.artifact.path_of(b.spec, b.id, a.name)
+    html.strict"""
+    <tr>
+        <th scope="row">$name$from</th>
+        <td class="quiet">${file_size(a.size)}</td>
+        <td class="end">
+            <div>
+                <a class="button" href="/builds/${b.id}/artifacts/${systemd_build.url.encode(a.name)}" aria-label="Download $called" download>Download</a>
+                <button class="copy" type="button" data-copy="$path" title="$path" aria-label="Copy path of $called" hidden>
+                    <svg class="icon" aria-hidden="true" viewBox="0 0 18 18">
+                        <path d="M6.5 6.5h9v9h-9zM11.5 6.5v-4h-9v9h4" class="line idle"/>
+                        <path d="M3 9.6l4 3.9 8-8.6" class="line copied"/>
+                        <path d="M4 4l10 10M14 4L4 14" class="line refused"/>
+                    </svg>
+                </button>
+            </div>
+        </td>
+    </tr>
+    """?
+}

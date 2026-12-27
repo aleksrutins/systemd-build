@@ -3,9 +3,17 @@
 namespace systemd_build.event
 
 pub enum Event {
+    /// The start of a build.
     Cloning { spec: str },
     Building { spec: str, commit: str },
     Commit { subject: str },
+    /// A job of a parallel build. All are named before the first one starts.
+    Job { name: str, depends: Vec<str> },
+    /// A job it depends on failed.
+    JobNotRun { name: str },
+    /// The start of one of those jobs. What follows is reported by the job itself, up to its own
+    /// `Finished` or `Error`.
+    Preparing,
     Source { url: str },
     Image { name: str },
     Step { name: str },

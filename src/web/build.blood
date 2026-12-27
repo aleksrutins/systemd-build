@@ -1,32 +1,40 @@
 namespace systemd_build.web
 
-priv fn build(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, query: str) -> Reply needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } fails { systemd_build.Failed, html.Error } {
+/// The page of `b`, or of its job `job` if that isn't `""`.
+priv fn build(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, job: str, query: str) -> Option<Reply> needs { systemd_build.history.History, std.sys.Fs, std.sys.Clock } fails { systemd_build.Failed, html.Error } {
+    let now = std.time.wall_ns() / 1000
+    let artifacts = systemd_build.artifact.list(b.spec, b.id)
+    if job.is_empty() && !b.jobs.is_empty() { return .Some(page(200, systemd_build.web.page.waterfall_page(builds, b, artifacts, now)?)) }
     let step: Option<u64> = (try std.num.parse_u64(param(query, "step"))).ok()
     let filter = systemd_build.web.page.Filter { text: param(query, "q"), step, near: param(query, "near") == "on" }
-    let now = std.time.wall_ns() / 1000
-    page(200, systemd_build.web.page.build_page(builds, b, systemd_build.history.History.log(b)?, systemd_build.artifact.list(b.spec, b.id), filter, now)?)
+    if job.is_empty() { return .Some(page(200, systemd_build.web.page.build_page(builds, b, systemd_build.history.History.log(b, "")?, artifacts, filter, now)?)) }
+    for j in b.jobs {
+        if j.name == job { return .Some(page(200, systemd_build.web.page.job_page(builds, b, j, systemd_build.history.History.log(b, job)?, artifacts, filter, now)?)) }
+    }
+    .None
 }
 
-/// The whole log as a text file.
-priv fn log(b: systemd_build.history.Build) -> Reply needs { systemd_build.history.History } fails { systemd_build.Failed } {
+/// The whole log of `b`, or of its job `job` if that isn't `""`, as a text file.
+priv fn log(b: systemd_build.history.Build, job: str) -> Reply needs { systemd_build.history.History } fails { systemd_build.Failed } {
     let text = std.bytes.Bytes.new()
-    for line in systemd_build.history.History.log(b)? {
+    for line in systemd_build.history.History.log(b, job)? {
         text.push_str(line.text)
         text.push_byte('\n')
     }
-    .Whole(http.Response.bytes(200, std.bytes.Bytes.into_vec(move text)).with_content_type("text/plain; charset=utf-8").with_header("Cache-Control", "no-store").with_header("Content-Disposition", attachment(log_name(b))))
+    .Whole(http.Response.bytes(200, std.bytes.Bytes.into_vec(move text)).with_content_type("text/plain; charset=utf-8").with_header("Cache-Control", "no-store").with_header("Content-Disposition", attachment(log_name(b, job))))
 }
 
-/// A name for a downloaded log, such as `site-main-4f2c9a1.log`.
-priv fn log_name(b: systemd_build.history.Build) -> str {
+/// A name for a downloaded log, such as `site-main-4f2c9a1.log`, or `site-main-build-x64-4f2c9a1.log` for a job.
+priv fn log_name(b: systemd_build.history.Build, job: str) -> str {
     let commit = if b.commit.len() > 7 { "-${b.commit[0..7]}" } else { "" }
-    "${b.spec.repo}-${b.spec.git_ref}$commit.log".replace("/", "-")
+    let part = if job.is_empty() { "" } else { "-$job" }
+    "${b.spec.repo}-${b.spec.git_ref}$part$commit.log".replace("/", "-")
 }
 
 priv fn artifact(b: systemd_build.history.Build, name: str) -> Option<Reply> needs { std.sys.Fs } {
     for a in systemd_build.artifact.list(b.spec, b.id) {
         // Only a name from the listing is ever opened.
-        if a.name == name { return .Some(.File { path: systemd_build.artifact.path_of(b.spec, b.id, name), name: name.clone() }) }
+        if a.name == name { return .Some(.File { path: systemd_build.artifact.path_of(b.spec, b.id, name), name: systemd_build.job.file_name(name) }) }
     }
     .None
 }

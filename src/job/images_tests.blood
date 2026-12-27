@@ -1,0 +1,59 @@
+namespace systemd_build.job
+
+priv fn shared(text: str) -> Vec<Job> fails { systemd_build.Failed } {
+    let .Parallel { jobs } = parse(text)? else { fail systemd_build.Failed { msg: "not parallel" } }
+    share_images(jobs, "/w")
+}
+
+/// Each job as `name: image < what it depends on`.
+priv fn outline(jobs: Vec<Job>) -> Vec<str> {
+    let out: Vec<str> = []
+    for job in jobs {
+        let image = match job.image {
+            .None => "none",
+            .Some(.Named { name }) => name.clone(),
+            .Some(.Build { context }) => "build $context",
+            .Some(.Built { id_file, .. }) => "from $id_file",
+        }
+        out.push("${job.name}: $image < ${std.text.join(job.depends, ", ")}")
+    }
+    out
+}
+
+test "builds an image that several jobs use once, in a job of its own" {
+    let jobs = shared("jobs:\n  - {name: lint, image: alpine}\n  - {name: test, image: {build: ./ci}}\n  - {name: docs, image: {build: ./docs}}\n  - {name: build, image: {build: ci/}, depends: [test]}")?
+    let expected: Vec<str> = [
+        "lint: alpine < ", "image/ci: build ./ci < ", "test: from /w.image%2Fci < image/ci",
+        "docs: build ./docs < ", "build: from /w.image%2Fci < image/ci, test",
+    ]
+    assert outline(jobs) == expected
+    assert jobs[1].image_id == Option.Some("/w.image%2Fci") && jobs[2].image_id is .None
+    // It is still called what the build file calls it.
+    assert jobs[4].image is .Some(image) && image.name() == "ci/"
+}
+
+test "leaves images alone that no two jobs build" {
+    for text in [
+        "jobs: [{name: a}, {name: b}]",
+        "jobs: [{name: a, image: x}, {name: b, image: x}]",
+        "jobs: [{name: a, image: {build: ./x}}, {name: b, image: {build: ./y}}]",
+        "jobs: [{name: a, image: {build: ../dep/ci}}, {name: b, image: {build: ../dep/ci}}]",
+    ] { assert shared(text)?.len() == 2 }
+}
+
+test "names image jobs after what they build" {
+    assert image_job_name("", []) == "image"
+    assert image_job_name("ci/my image", []) == "image/ci/my-image"
+    assert image_job_name("https://h:8443/org/tools.git:/sub/dir", []) == "image/tools/sub/dir"
+    assert image_job_name("https://h/tools.git", []) == "image/tools"
+    assert image_job_name("ci", ["image/ci", "image/ci-2"]) == "image/ci-3"
+    assert is_job_name(image_job_name("é/.x", []))
+}
+
+test "builds the image in the image job, and only uses it in the others" {
+    let text = "jobs:\n  - {name: a, image: {build: ./ci}, steps: [{name: s, commands: [x]}]}\n  - {name: b, image: {build: ./ci}}"
+    let made: Vec<str> = ["==> preparing the workspace", "==> image ./ci", "build image: ./ci to /w.image%2Fci", "==> finished"]
+    assert job_built(text, "image/ci") == made
+    let used: Vec<str> = ["==> preparing the workspace", "==> image ./ci", "==> step s", "$$ x", "exec: sh /copy x", "close: a", "==> finished"]
+    assert job_built(text, "a") == used
+}

@@ -3,21 +3,21 @@ namespace systemd_build.web
 /// A history of just these builds, each with a log of one line.
 priv layer Builds(builds: view Vec<systemd_build.history.Build>): systemd_build.history.History {
     fn builds() -> Vec<systemd_build.history.Build> { builds.to_owned() }
-    fn log(b: systemd_build.history.Build) -> Vec<systemd_build.history.LogLine> {
-        [systemd_build.history.LogLine { at: b.start, phase: 0, notice: false, failure: false, text: "a line of ${b.id}" }]
+    fn log(b: systemd_build.history.Build, job: str) -> Vec<systemd_build.history.LogLine> {
+        [systemd_build.history.LogLine { at: b.start, phase: 0, notice: false, failure: false, text: if job.is_empty() { "a line of ${b.id}" } else { "a line of $job" } }]
     }
 }
 
 priv layer Broken: systemd_build.history.History {
     fn builds() -> Vec<systemd_build.history.Build> fails { systemd_build.Failed } { fail systemd_build.Failed { msg: "no journal" } }
-    fn log(_b: systemd_build.history.Build) -> Vec<systemd_build.history.LogLine> { [] }
+    fn log(_b: systemd_build.history.Build, _job: str) -> Vec<systemd_build.history.LogLine> { [] }
 }
 
 priv fn sample(id: str, repo: str, branch: str) -> systemd_build.history.Build {
     systemd_build.history.Build {
         id: id.clone(), invocation: "i", spec: systemd_build.spec.Spec { repo: repo.clone(), git_ref: branch.clone() }, unit: "build@x.service", boot: "b",
         image: "", commit: "", subject: "", state: .Succeeded, start: 0, end: 1_000_000,
-        phases: [systemd_build.history.Phase { name: "Clone", start: 0, end: 1_000_000, state: .Done, is_step: false }],
+        phases: [systemd_build.history.Phase { name: "Clone", start: 0, end: 1_000_000, state: .Done, is_step: false }], jobs: [],
         current: 0, command: "", error: "", artifacts: 0,
     }
 }
@@ -54,5 +54,18 @@ test "tints only a build's own page by its result" {
 test "says when there is no history to show" {
     provide { Broken, std.sys.Clock.Fixed, std.sys.MemFs() } {
         assert answer("/", "").starts_with("500 ") && answer("/", "").contains("no journal")
+    }
+}
+
+test "gives a build with jobs a waterfall, and each job a page" {
+    let b = sample("i-0", "app", "main")
+    b.phases.push(systemd_build.history.Phase { name: "build/x64", start: 0, end: 1_000_000, state: .Done, is_step: true })
+    b.jobs.push(systemd_build.history.Job { name: "build/x64", depends: [], phase: 1, run: .Some(sample("i-0", "app", "main")) })
+    let builds: Vec<systemd_build.history.Build> = [b]
+    provide { Builds(builds), std.sys.Clock.Fixed, std.sys.MemFs() } {
+        assert answer("/builds/i-0", "").contains("id=\"waterfall\"") && !answer("/builds/i-0", "").contains("a line of")
+        assert answer("/builds/i-0/jobs/build%2Fx64", "").contains("a line of build/x64")
+        assert answer("/builds/i-0/jobs/build%2Fx64/log", "") == "200 a line of build/x64\n" && answer("/builds/i-0/log", "") == "200 a line of i-0\n"
+        for path in ["/builds/i-0/jobs", "/builds/i-0/jobs/", "/builds/i-0/jobs/nope", "/builds/i-0/jobs/nope/log", "/builds/i-0/jobs/build%2Fx64/nope"] { assert answer(path, "").starts_with("404 ") }
     }
 }

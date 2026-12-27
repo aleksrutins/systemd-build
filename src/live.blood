@@ -5,6 +5,7 @@ namespace systemd_build
 pub bundle Live = {
     systemd_build.git.Command,
     systemd_build.artifact.Disk,
+    systemd_build.worker.Child,
     systemd_build.systemd.cli.Systemctl,
     systemd_build.systemd.journal.Stderr,
     systemd_build.systemd.journal.Journalctl,

@@ -1,0 +1,67 @@
+namespace systemd_build.job
+
+@derive(Copy, Eq)
+priv enum Progress { Waiting, Started, Succeeded, Failed, NotRun }
+
+/// Runs `jobs`, each as soon as those it depends on have succeeded. When one fails, the jobs that
+/// need it don't run, but all others still do.
+priv fn run_jobs(jobs: Vec<Job>, spec: systemd_build.spec.Spec, id: str, work: str) needs { Runner, systemd_build.event.Reporter, std.tasks.Tasks } fails { systemd_build.Failed } {
+    for job in jobs { systemd_build.event.Reporter.report(.Job { name: job.name.clone(), depends: job.depends.clone() }) }
+    let progress: Vec<Progress> = []
+    // The jobs that can start. There are as many workers as jobs, so none waits for its turn.
+    let ready = std.sync.Channel.unbounded<u64>()
+    for i in 0..jobs.len() {
+        progress.push(if jobs[i].depends.is_empty() { .Started } else { .Waiting })
+        if jobs[i].depends.is_empty() { let _ = ready.send(i) }
+    }
+    let shared = std.sync.Mutex.new<Vec<Progress>>(move progress)
+    std.tasks.for_n_unordered(jobs.len(), jobs.len(), |_| {
+        while (try ready.recv()) is .Ok(i) {
+            let good = Runner.run(spec, id, work, jobs[i].name, jobs[i].image.is_some())
+            let (next, dropped, over) = shared.with(|mut progress| settle(jobs, mut progress, i, good))
+            for d in dropped { systemd_build.event.Reporter.report(.JobNotRun { name: jobs[d].name.clone() }) }
+            for n in next { let _ = ready.send(n) }
+            if over { std.sync.Channel.close(ready) }
+        }
+    })
+    std.sync.Channel.release(move ready)
+    let ended = std.sync.Mutex.into_inner(move shared)
+    let failed: Vec<str> = []
+    for i in 0..jobs.len() { if ended[i] == .Failed { failed.push(jobs[i].name.clone()) } }
+    if failed.len() == 1 { fail systemd_build.Failed { msg: "the job ${failed[0]} failed" } }
+    if !failed.is_empty() { fail systemd_build.Failed { msg: "${failed.len()} jobs failed: ${std.text.join(failed, ", ")}" } }
+}
+
+/// Notes how job `i` ended. Answers which jobs can start now, which never will, and
+/// whether all have ended.
+priv fn settle(jobs: Vec<Job>, mut progress: Vec<Progress>, i: u64, good: bool) -> (Vec<u64>, Vec<u64>, bool) {
+    progress[i] = if good { .Succeeded } else { .Failed }
+    let next: Vec<u64> = []
+    let dropped: Vec<u64> = []
+    // A job that won't run can hold up others, which may be listed before it.
+    let again = true
+    while again {
+        again = false
+        for j in 0..jobs.len() {
+            if progress[j] != .Waiting { continue }
+            let ready = true
+            let lost = false
+            for k in 0..jobs.len() {
+                if !jobs[j].depends.contains(jobs[k].name) { continue }
+                if progress[k] != .Succeeded { ready = false }
+                if progress[k] == .Failed || progress[k] == .NotRun { lost = true }
+            }
+            if lost {
+                progress[j] = .NotRun
+                dropped.push(j)
+                again = true
+            } else if ready {
+                progress[j] = .Started
+                next.push(j)
+            }
+        }
+    }
+    let over = true
+    for p in progress { if p == .Waiting || p == .Started { over = false } }
+    (next, dropped, over)
+}

@@ -1,20 +1,43 @@
-/// The build file: `cid`'s `BuildJob` schema plus an optional `image`.
+/// The build file: `cid`'s `BuildJob` schema plus an optional `image`, or a list of such jobs.
 namespace systemd_build.job
 
-pub fn parse(text: str) -> Job fails { systemd_build.Failed } {
+priv fn job_keys() -> Vec<str> { ["image", "sources", "steps", "artifacts"] }
+
+pub fn parse(text: str) -> Plan fails { systemd_build.Failed } {
     let doc = systemd_build.document.parse(text)?
-    let root = systemd_build.document.root_map(doc, "build file", ["image", "sources", "steps", "artifacts"])?
+    let root = systemd_build.document.root_map(doc, "build file", ["image", "sources", "steps", "artifacts", "jobs"])?
+    if doc.get(root, "jobs") is .None { return .Single { job: parse_job(doc, root, "", "", [])? } }
+    for key in job_keys() {
+        if doc.get(root, key) is .Some(_) { fail systemd_build.Failed { msg: "`$key` can't be next to `jobs`: put it in a job" } }
+    }
+    .Parallel { jobs: parse_jobs(doc, root)? }
+}
+
+/// The parts of a job that a build file with only one has too. `dir` is where its paths start.
+priv fn parse_job(doc: yaml.Doc, id: yaml.NodeId, name: str, dir: str, depends: Vec<str>) -> Job fails { systemd_build.Failed } {
+    let artifacts: Vec<str> = []
+    for path in parse_artifacts(doc, id)? { artifacts.push(under(dir, path)) }
+    Job {
+        name: name.clone(), image: parse_image(doc, id)?, sources: systemd_build.document.strings(doc, id, "sources")?,
+        steps: parse_steps(doc, id, dir)?, artifacts, depends: depends.clone(), image_id: .None,
+    }
+}
+
+priv fn parse_steps(doc: yaml.Doc, job: yaml.NodeId, base: str) -> Vec<Step> fails { systemd_build.Failed } {
     let steps: Vec<Step> = []
-    for id in systemd_build.document.items(doc, root, "steps")? {
+    for id in systemd_build.document.items(doc, job, "steps")? {
         systemd_build.document.check_map(doc, id, "step", ["name", "dir", "shell", "branch", "commands"])?
         let .Some(name) = systemd_build.document.opt_str(doc, id, "name")? else { fail systemd_build.Failed { msg: "every step needs a `name`" } }
+        let dir = systemd_build.document.opt_str(doc, id, "dir")?
         steps.push(Step {
             name,
-            dir: systemd_build.document.opt_str(doc, id, "dir")?,
+            dir: if base.is_empty() { dir } else if dir is .Some(d) { .Some(under(base, d)) } else { .Some(base.clone()) },
             shell: systemd_build.document.opt_str(doc, id, "shell")?,
             branch: systemd_build.document.opt_str(doc, id, "branch")?,
             commands: systemd_build.document.strings(doc, id, "commands")?,
         })
     }
-    Job { image: parse_image(doc, root)?, sources: systemd_build.document.strings(doc, root, "sources")?, steps, artifacts: parse_artifacts(doc, root)? }
+    steps
 }
+
+priv fn under(dir: str, path: str) -> str { if dir.is_empty() { path.clone() } else { std.path.join(dir, path) } }

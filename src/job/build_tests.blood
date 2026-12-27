@@ -2,23 +2,23 @@ namespace systemd_build.job
 
 /// Everything noted while building `app:main` from the build file `text`, and how that failed.
 priv fn built(text: str, move commits: Vec<str>) -> Vec<str> {
-    let lines = std.sync.Mutex.new<Vec<str>>([])
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
     let taken = std.sync.Mutex.new<u64>(0)
     let file = text.clone()
-    provide { NotesInMemory(lines), FakeGit(move file, move commits, taken), FakeSandbox, FakeArtifacts, FakeReporter } {
+    provide { NotesInMemory(lines.share()), FakeGit(move file, move commits, taken), FakeSandbox, FakeArtifacts, FakeRunner, FakeReporter, std.tasks.Tasks.Deterministic } {
         try { build("https://h", systemd_build.spec.Spec { repo: "app", git_ref: "main" }, "i")? } catch {
             systemd_build.Failed { msg } => Notes.note("failed: $msg"),
         }
     }
     let _ = std.sync.Mutex.into_inner(move taken)
-    std.sync.Mutex.into_inner(move lines)
+    notes_in(move lines)
 }
 
 test "builds a commit from clone to artifacts" {
     let lines = built("sources: ['https://h/app.git', 'https://h/dep.git']\nsteps:\n  - {name: a, dir: app, shell: bash, commands: [one, two]}\nartifacts: [app/made]", ["c1"])
     let expected: Vec<str> = [
         "trust: https://h/app.git", "==> cloning app:main", "==> building app:main at c1", "==> commit Subject",
-        "==> source https://h/dep.git", "trust: https://h/dep.git", "clone: https://h/dep.git in /w",
+        "trust: https://h/dep.git", "==> source https://h/dep.git", "clone: https://h/dep.git in /w",
         "==> step a", "$$ one", "exec: bash /w/app one", "$$ two", "exec: bash /w/app two",
         "==> saving artifacts", "==> artifact made", "publish: i-0", "discard: /stage/i-0", "close", "==> finished",
     ]
@@ -51,7 +51,7 @@ test "leaves a job for the other unit to that unit" {
 }
 
 test "lists each repository in the workspace once" {
-    let job = parse("sources: [https://h/app.git, https://h/org/dep.git]\nsteps: []")?
+    let job = single("sources: [https://h/app.git, https://h/org/dep.git]\nsteps: []")?
     let dirs = clone_dirs(job, Checkout { work: "/w", dir: "/w/app", commit: "c", subject: "s" })
     assert dirs.len() == 2
     assert dirs[0] == "app"

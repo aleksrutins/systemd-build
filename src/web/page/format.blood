@@ -34,6 +34,16 @@ priv fn time(at: i64, style: str) -> html.Html fails { html.Error } {
     """?
 }
 
+/// `a`, `a and b`, or `a, b and c`.
+priv fn and_list(names: Vec<str>) -> str {
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
 priv fn short(commit: str) -> str { if commit.len() > 7 { commit[0..7].clone() } else { commit.clone() } }
 
 /// The commit's subject, or the branch when the clone failed before there was one.

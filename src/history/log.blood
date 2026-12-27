@@ -9,23 +9,39 @@ pub struct LogLine {
     pub text: str,
 }
 
-/// The lines of `b` out of its unit's `entries`, each with its phase.
-pub fn log_of(entries: Vec<Entry>, b: Build) -> Vec<LogLine> {
+/// The lines of `b` out of its unit's `entries`, each with its phase. If `job` isn't `""`, only the
+/// lines of that job, without their label and with the job's own phases.
+pub fn log_of(entries: Vec<Entry>, b: Build, job: str) -> Vec<LogLine> {
     let out: Vec<LogLine> = []
-    // Follows the build from its start again, for the phase at each line.
+    // Follows the build, or the job, from its start again, for the phase at each line.
     let build: Vec<Build> = []
+    let begun = false
     for e in entries {
         if e.at < b.start || e.unit != b.unit { continue }
-        let phase: u64 = 0
         if starts_build(e) {
-            if !build.is_empty() { break }
-            let .Some(new) = new_build(e, 0) else { break }
-            build.push(new)
-        } else {
-            if build.is_empty() { continue }
-            phase = apply(mut build[0], e)
+            if begun { break }
+            begun = true
+            if job.is_empty() {
+                let .Some(new) = new_build(e, 0) else { break }
+                build.push(new)
+                out.push(log_line(e, 0, e.text))
+            }
+            continue
         }
-        out.push(LogLine { at: e.at, phase, notice: e.notice, failure: e.event is .Some(.Error { .. }) || e.event is .Some(.Ended { .. }), text: e.text.clone() })
+        if !begun || (!job.is_empty() && e.job != job) { continue }
+        if !job.is_empty() && build.is_empty() && e.event is .Some(.Preparing) { build.push(new_run(b, e.at)) }
+        if build.is_empty() { continue }
+        if job.is_empty() {
+            let phase = apply(mut build[0], e)
+            out.push(log_line(e, phase, e.text))
+        } else {
+            let phase = apply(mut build[0], Entry { job: "", ..e.clone() })
+            out.push(log_line(e, phase, e.said))
+        }
     }
     out
+}
+
+priv fn log_line(e: Entry, phase: u64, text: str) -> LogLine {
+    LogLine { at: e.at, phase, notice: e.notice, failure: e.event is .Some(.Error { .. }) || e.event is .Some(.Ended { .. }), text: text.clone() }
 }

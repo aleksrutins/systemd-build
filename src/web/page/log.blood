@@ -3,7 +3,7 @@ namespace systemd_build.web.page
 /// Rows of the log one page shows at most; the download has them all.
 priv const MAX_ROWS: u64 = 5000
 
-priv fn log_rows(b: systemd_build.history.Build, log: Vec<systemd_build.history.LogLine>, filter: Filter) -> html.Html fails { html.Error } {
+priv fn log_rows(b: systemd_build.history.Build, url: str, log: Vec<systemd_build.history.LogLine>, filter: Filter) -> html.Html fails { html.Error } {
     let (kept, found) = keep(log, filter)
     let needle = std.text.ascii_lower_str(filter.text.trim())
     let count: u64 = 0
@@ -14,7 +14,7 @@ priv fn log_rows(b: systemd_build.history.Build, log: Vec<systemd_build.history.
         <div class="log" id="log" data-refresh data-count="$total">
             <p>
                 No line matches this filter.
-                <a class="button" href="/builds/${b.id}">Clear filter</a>
+                <a class="button" href="$url">Clear filter</a>
             </p>
         </div>
         """?

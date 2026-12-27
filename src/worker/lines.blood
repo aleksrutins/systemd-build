@@ -1,0 +1,49 @@
+namespace systemd_build.worker
+
+/// Jobs print at the same time, and only a write this small is sure not to mix with another.
+priv const WRITE: u64 = 16_000
+
+/// Longer lines are cut up, to fit in one write with their label.
+priv const LONGEST: u64 = 8000
+
+/// Cuts the output of the job `name` into lines and labels them.
+pub struct Lines {
+    name: str,
+    /// The start of a line that hasn't ended yet.
+    rest: std.bytes.Bytes,
+    /// Labelled lines that are still to be written.
+    out: std.bytes.Bytes,
+}
+
+pub fn Lines.of(name: str) -> Lines { Lines { name: name.clone(), rest: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() } }
+
+pub fn Lines.add(mut l: Lines, chunk: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for b in chunk {
+        if b == '\n' {
+            l.end_line()?
+            continue
+        }
+        // Not in the middle of a character.
+        if l.rest.len() >= LONGEST && b & 0xC0 != 0x80 { l.end_line()? }
+        l.rest.push_byte(b)
+    }
+    l.flush()?
+}
+
+pub fn Lines.finish(mut l: Lines) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if l.rest.len() > 0 { l.end_line()? }
+    l.flush()?
+}
+
+priv fn Lines.end_line(mut l: Lines) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if l.out.len() + l.name.len() + l.rest.len() + 4 > WRITE { l.flush()? }
+    systemd_build.systemd.journal.label(mut l.out, l.name, l.rest)
+    l.out.push_byte('\n')
+    l.rest.clear()
+}
+
+priv fn Lines.flush(mut l: Lines) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if l.out.len() == 0 { return }
+    std.sys.Stdio.write_out(l.out)?
+    l.out.clear()
+}

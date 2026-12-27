@@ -8,6 +8,9 @@ pub fn write(event: systemd_build.event.Event) -> str {
         .Cloning { spec } => "==> cloning $spec",
         .Building { spec, commit } => "==> building $spec at $commit",
         .Commit { subject } => "==> commit $subject",
+        .Job { name, depends } => if depends.is_empty() { "==> job $name" } else { "==> job $name$AFTER${std.text.join(depends, ", ")}" },
+        .JobNotRun { name } => "==> job $name$NOT_RUN",
+        .Preparing => "==> preparing the workspace",
         .Source { url } => "==> source $url",
         .Image { name } => "==> image $name",
         .Step { name } => "==> step $name",
@@ -26,3 +29,4 @@ pub fn write(event: systemd_build.event.Event) -> str {
 
 priv const SKIPPED: str = " (skipped: only for "
 priv const NOT_RUN: str = " (did not run)"
+priv const AFTER: str = " after "

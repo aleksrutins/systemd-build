@@ -1,13 +1,18 @@
 namespace systemd_build.job
 
+/// Refuses a `path` that could lead outside the workspace. `what` says what it is for.
+priv fn check_plain(what: str, path: str) fails { systemd_build.Failed } {
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { fail systemd_build.Failed { msg: "$what `$path` must be a plain path inside the workspace" } }
+    }
+}
+
 /// Artifacts are kept side by side under their own file names, so each name can appear only once.
 priv fn parse_artifacts(doc: yaml.Doc, root: yaml.NodeId) -> Vec<str> fails { systemd_build.Failed } {
     let paths = systemd_build.document.strings(doc, root, "artifacts")?
     let names: Vec<str> = []
     for path in paths {
-        for part in path.split("/") {
-            if part.is_empty() || part == "." || part == ".." { fail systemd_build.Failed { msg: "artifact `$path` must be a plain path inside the workspace" } }
-        }
+        check_plain("artifact", path)?
         let name = file_name(path)
         if names.contains(name) { fail systemd_build.Failed { msg: "two artifacts are named `$name`" } }
         names.push(name)

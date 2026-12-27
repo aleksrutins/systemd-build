@@ -1,7 +1,7 @@
 namespace systemd_build.web.page
 
 /// The bar of phases. Each links to its own part of the log, or back to all of it.
-priv fn strip(b: systemd_build.history.Build, filter: Filter, now: i64) -> html.Html fails { html.Error } {
+priv fn strip(b: systemd_build.history.Build, url: str, filter: Filter, now: i64) -> html.Html fails { html.Error } {
     let links: Vec<html.Html> = []
     for i in 0..b.phases.len() {
         let p = b.phases[i].clone()
@@ -10,6 +10,7 @@ priv fn strip(b: systemd_build.history.Build, filter: Filter, now: i64) -> html.
         let (class, took) = match p.state {
             .Done => ("ok", duration(long)),
             .Failed => (if b.state == .Cancelled { "waiting" } else { "failed" }, if b.state == .Cancelled { "Stopped after ${duration(long)}" } else { "Failed after ${duration(long)}" }),
+            .Waiting => ("waiting", "Waiting"),
             .Running => ("running", "${duration(long)} so far"),
             .Skipped => ("waiting", "Skipped"),
             .NotRun => ("waiting", "Did not run"),
@@ -18,7 +19,7 @@ priv fn strip(b: systemd_build.history.Build, filter: Filter, now: i64) -> html.
         let here = html.attr_if("aria-current", "true", on)
         let grow = html.Css.Value.number((if long > 1_000_000 { long / 1_000_000 } else { 1i64 }).to_f32())
         links.push(html.strict"""
-        <a class="$class" style="flex-grow:$grow" href="${build_url(b.id, next)}"$here>
+        <a class="$class" style="flex-grow:$grow" href="${filter_url(url, next)}"$here>
             <b>${p.name}</b>
             <span>$took</span>
         </a>

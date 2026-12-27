@@ -1,18 +1,56 @@
 namespace systemd_build.job
 
-/// Runs the job in `checkout` and saves its artifacts. `first` tells whether the unit was started
+/// Runs the plan in `checkout` and saves its artifacts. `first` tells whether the unit was started
 /// for this build, and not for one before it.
-priv fn build_checkout(repos: str, spec: systemd_build.spec.Spec, id: str, first: bool, checkout: Checkout) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
-    let .Some(job) = load(checkout.dir, "HEAD")? else { fail systemd_build.Failed { msg: "no build.yml" } }
-    if Sandbox.refuses(job.image) is .Some(why) {
+priv fn build_checkout(repos: str, spec: systemd_build.spec.Spec, id: str, first: bool, checkout: Checkout) needs { Git, Sandbox, Artifacts, Runner, systemd_build.event.Reporter, std.tasks.Tasks } fails { systemd_build.Failed } {
+    let .Some(plan) = load(checkout.dir, "HEAD")? else { fail systemd_build.Failed { msg: "no build.yml" } }
+    if Sandbox.refuses(plan.image()) is .Some(why) {
         // A push that adds or removes `image` starts the other unit itself.
         if !first { return }
         fail systemd_build.Failed { msg: why }
     }
-    clone_sources(repos, job, checkout)?
+    match plan {
+        .Single { job } => {
+            trust_sources(repos, job, checkout)?
+            run_job(job, [], spec, id, checkout)?
+        },
+        .Parallel { jobs } => {
+            // Before any job runs: they share one Git configuration, which only one can write at a time.
+            for job in jobs { trust_sources(repos, job, checkout)? }
+            run_jobs(share_images(jobs, checkout.work), spec, id, checkout.work)?
+        },
+    }
+}
+
+/// Runs the job `name` of the parallel build `id`, whose checkout is in `work`. This is what each
+/// process that `Runner` starts does.
+pub fn build_job(repos: str, spec: systemd_build.spec.Spec, id: str, work: str, name: str) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    systemd_build.event.Reporter.report(.Preparing)
+    let checkout = Git.copy(work, systemd_build.url.clone_dir(repo_url(repos, spec)))?
+    let .Some(.Parallel { jobs: listed }) = load(checkout.dir, "HEAD")? else { fail systemd_build.Failed { msg: "build.yml has no jobs" } }
+    let jobs = share_images(listed, work)
+    let found: Option<Job> = .None
+    for job in jobs { if job.name == name { found = .Some(job.clone()) } }
+    let .Some(job) = found else { fail systemd_build.Failed { msg: "build.yml has no job `$name`" } }
+    if job.image_id is .Some(file) && job.image is .Some(image) {
+        systemd_build.event.Reporter.report(.Image { name: image.name() })
+        Sandbox.build_image(image, checkout, file)?
+        systemd_build.event.Reporter.report(.Finished)
+        return
+    }
+    let needed: Vec<Job> = []
+    for other in jobs { if job.depends.contains(other.name) { needed.push(other.clone()) } }
+    run_job(job, needed, spec, id, checkout)?
+    systemd_build.event.Reporter.report(.Finished)
+}
+
+/// `needed` are the jobs whose artifacts this one starts with.
+priv fn run_job(job: Job, needed: Vec<Job>, spec: systemd_build.spec.Spec, id: str, checkout: Checkout) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+    clone_sources(job, checkout)?
     if job.image is .Some(image) { systemd_build.event.Reporter.report(.Image { name: image.name() }) }
-    defer Sandbox.close(spec)
-    let room = Sandbox.open(spec, job.image, checkout, clone_dirs(job, checkout))?
+    defer Sandbox.close(spec, job.name)
+    let room = Sandbox.open(spec, job.name, job.image, checkout, clone_dirs(job, checkout))?
+    for from in needed { bring_artifacts(from, spec, id, room)? }
     let skipped = run_steps(job, spec.git_ref, room)?
     save_artifacts(job, spec, id, room, skipped)?
 }
@@ -27,13 +65,17 @@ priv fn clone_dirs(job: Job, checkout: Checkout) -> Vec<str> {
     dirs
 }
 
-priv fn clone_sources(repos: str, job: Job, checkout: Checkout) needs { Git, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+priv fn trust_sources(repos: str, job: Job, checkout: Checkout) needs { Git } fails { systemd_build.Failed } {
+    for source in job.sources { if !is_here(source, checkout) { Git.trust(repos, source)? } }
+}
+
+priv fn clone_sources(job: Job, checkout: Checkout) needs { Git, systemd_build.event.Reporter } fails { systemd_build.Failed } {
     for source in job.sources {
-        // The repository being built is already here, at the right commit.
-        if systemd_build.url.clone_dir(source) != systemd_build.url.clone_dir(checkout.dir) {
-            systemd_build.event.Reporter.report(.Source { url: source.clone() })
-            Git.trust(repos, source)?
-            Git.clone_into(checkout.work, source)?
-        }
+        if is_here(source, checkout) { continue }
+        systemd_build.event.Reporter.report(.Source { url: source.clone() })
+        Git.clone_into(checkout.work, source)?
     }
 }
+
+/// Whether `source` is the repository being built, which is already here, at the right commit.
+priv fn is_here(source: str, checkout: Checkout) -> bool { systemd_build.url.clone_dir(source) == systemd_build.url.clone_dir(checkout.dir) }

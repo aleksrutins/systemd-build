@@ -23,6 +23,19 @@ pub enum Command {
     RunHost { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
     @cli.Command(help: "Used by the units: build in Docker")
     RunDocker { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
+    @cli.Command(help: "Used by a build: run one of its jobs")
+    RunJob {
+        @cli.Command(help: "The job has an image")
+        docker: bool,
+        @cli.Command(positional: true, value_name: "REPO:REF")
+        spec: str,
+        @cli.Command(positional: true, value_name: "BUILD")
+        id: str,
+        @cli.Command(positional: true, value_name: "CHECKOUT")
+        work: str,
+        @cli.Command(positional: true, value_name: "JOB")
+        name: str,
+    },
     @cli.Command(help: "Used by the units: remove a build's containers")
     Cleanup { @cli.Command(positional: true, value_name: "REPO:REF") spec: str },
     @cli.Command(help: "Used by the units: log why a unit ended")

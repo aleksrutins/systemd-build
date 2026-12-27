@@ -4,6 +4,8 @@ namespace systemd_build.systemd.journal
 /// any other line.
 pub fn read(line: str) -> Option<systemd_build.event.Event> {
     if after(line, "==> step ") is .Some(rest) { return .Some(read_step(rest)) }
+    if after(line, "==> job ") is .Some(rest) { return .Some(read_job(rest)) }
+    if line == "==> preparing the workspace" { return .Some(.Preparing) }
     if after(line, "$$ ") is .Some(text) { return .Some(.Command { text }) }
     if after(line, "error: ") is .Some(msg) { return .Some(.Error { msg }) }
     if after(line, "==> cloning ") is .Some(spec) { return .Some(.Cloning { spec }) }
@@ -29,6 +31,14 @@ priv fn read_step(rest: str) -> systemd_build.event.Event {
     }
     if before(rest, NOT_RUN) is .Some(name) { return .StepNotRun { name } }
     .Step { name: rest.clone() }
+}
+
+/// The names of jobs have no spaces, so they can't be mistaken for what follows them.
+priv fn read_job(rest: str) -> systemd_build.event.Event {
+    if before(rest, NOT_RUN) is .Some(name) { return .JobNotRun { name } }
+    let at = rest.find(AFTER) ?? return .Job { name: rest.clone(), depends: [] }
+    let depends = rest[at + AFTER.len()..rest.len()].clone()
+    .Job { name: rest[0..at].clone(), depends: depends.split(", ") }
 }
 
 priv fn after(text: str, prefix: str) -> Option<str> {

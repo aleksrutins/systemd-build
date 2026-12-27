@@ -17,6 +17,7 @@ priv fn parse_entry(doc: std.json.Cursor) -> Option<systemd_build.history.Entry>
     if !unit.starts_with("build@") && !unit.starts_with("build-docker@") { return .None }
     let notice = (std.num.parse_u64(text_field(doc, "PRIORITY")?) ?? 6) < 6
     let text = plain(text_field(doc, "MESSAGE")?)
+    let (job, said) = unlabel(text)
     .Some(systemd_build.history.Entry {
         at: std.num.parse_i64(text_field(doc, "__REALTIME_TIMESTAMP")?) ?? 0,
         spec: text_field(doc, "SYSTEMD_BUILD")?,
@@ -24,8 +25,10 @@ priv fn parse_entry(doc: std.json.Cursor) -> Option<systemd_build.history.Entry>
         unit,
         boot: text_field(doc, "_BOOT_ID")?,
         notice,
-        event: if notice { read(text) } else { .None },
+        job,
+        event: if notice { read(said) } else { .None },
         text,
+        said,
     })
 }
 

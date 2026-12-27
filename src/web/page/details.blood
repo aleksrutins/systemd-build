@@ -1,14 +1,34 @@
 namespace systemd_build.web.page
 
-/// The command that shows the build's log in a terminal.
-priv fn terminal(b: systemd_build.history.Build) -> str {
+/// The command that shows the log of the build, or of its job `job` if that isn't `""`, in a terminal.
+priv fn terminal(b: systemd_build.history.Build, job: str) -> str {
     let until = if b.state == .Running { "" } else { " --until @${b.end / 1_000_000 + 1}" }
+    // The pattern is a regular expression, and a dot is all in a job's name that means something in one.
+    let only = if job.is_empty() { "" } else { " -g '^${job.replace(".", "\\.")}\\s'" }
     let spec = b.spec.text().replace("'", "'\\''")
-    "journalctl --since @${b.start / 1_000_000}$until SYSTEMD_BUILD='$spec'"
+    "journalctl --since @${b.start / 1_000_000}$until SYSTEMD_BUILD='$spec'$only"
 }
 
-priv fn details(b: systemd_build.history.Build) -> html.Html fails { html.Error } {
-    let runs = if b.unit.starts_with("build-docker@") { if b.image.is_empty() { "Docker" } else { "Docker, ${b.image}" } } else { "This machine, no image" }
+/// `job` is the job that `b` is, if it is one.
+priv fn details(b: systemd_build.history.Build, job: Option<systemd_build.history.Job>) -> html.Html fails { html.Error } {
+    let runs = if b.unit.starts_with("build-docker@") { if !b.jobs.is_empty() { "Docker, one container per job" } else if b.image.is_empty() { "Docker" } else { "Docker, ${b.image}" } } else { "This machine, no image" }
+    let (name, after) = if job is .Some(j) {
+        (j.name.clone(), html.strict"""
+        <div>
+            <dt>After</dt>
+            <dd>${if j.depends.is_empty() { "the clone" } else { and_list(j.depends) }}</dd>
+        </div>
+        """?)
+    } else { ("", html.Html.empty()) }
+    // The page of a job has this link above its log.
+    let log = if b.jobs.is_empty() { html.Html.empty() } else {
+        html.strict"""
+        <div>
+            <dt>Log</dt>
+            <dd><a href="/builds/${b.id}/log" download>Download the log of all jobs</a></dd>
+        </div>
+        """?
+    }
     let commit = if b.commit.is_empty() { html.Html.empty() } else {
         html.strict"""
         <div>
@@ -29,14 +49,16 @@ priv fn details(b: systemd_build.history.Build) -> html.Html fails { html.Error 
             <dt>Runs in</dt>
             <dd>$runs</dd>
         </div>
+        $after
         <div>
             <dt>Unit</dt>
             <dd><code>${b.unit}</code></dd>
         </div>
         <div>
             <dt>Terminal</dt>
-            <dd><code>${terminal(b)}</code></dd>
+            <dd><code>${terminal(b, name)}</code></dd>
         </div>
+        $log
     </dl>
     """?
 }

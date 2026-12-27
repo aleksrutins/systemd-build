@@ -4,7 +4,7 @@ namespace systemd_build.job
 priv fn save_artifacts(job: Job, spec: systemd_build.spec.Spec, id: str, room: Room, skipped: bool) needs { Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
     if job.artifacts.is_empty() { return }
     systemd_build.event.Reporter.report(.SavingArtifacts)
-    let stage = Artifacts.stage(spec, id)?
+    let stage = Artifacts.stage(spec, id, job.name)?
     defer Artifacts.discard(stage)
     for path in job.artifacts {
         let name = file_name(path)
@@ -23,5 +23,14 @@ priv fn save_artifacts(job: Job, spec: systemd_build.spec.Spec, id: str, room: R
             fail systemd_build.Failed { msg: "artifact `$path` is not a file the build made" }
         }
     }
-    Artifacts.publish(spec, id, stage)?
+    Artifacts.publish(spec, id, job.name, stage)?
+}
+
+/// Puts the artifacts of `job`, which has succeeded, where they were in its own workspace.
+priv fn bring_artifacts(job: Job, spec: systemd_build.spec.Spec, id: str, room: Room) needs { Sandbox, Artifacts } fails { systemd_build.Failed } {
+    for path in job.artifacts {
+        let from = Artifacts.path(spec, id, job.name, file_name(path))
+        // One can be missing, if a step was skipped for its branch.
+        if Artifacts.has(from) { Sandbox.copy_in(room, from, std.path.join(room.root, path))? }
+    }
 }

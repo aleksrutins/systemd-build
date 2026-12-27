@@ -7,7 +7,7 @@ priv fn new_build(e: Entry, n: u64) -> Option<Build> {
     .Some(Build {
         id: "${e.invocation}-$n", invocation: e.invocation.clone(), spec, unit: e.unit.clone(), boot: e.boot.clone(),
         image: "", commit: "", subject: "", state: .Running, start: e.at, end: e.at,
-        phases: [Phase { name: "Clone", start: e.at, end: e.at, state: .Running, is_step: false }],
+        phases: [Phase { name: "Clone", start: e.at, end: e.at, state: .Running, is_step: false }], jobs: [],
         current: 0, command: "", error: "", artifacts: 0,
     })
 }
@@ -37,9 +37,7 @@ pub fn builds_of(entries: Vec<Entry>, boot: str) -> Vec<Build> {
         let b = builds[builds.len() - 1 - i].clone()
         if b.state == .Running && b.boot != boot {
             let end = b.end
-            close_phase(mut b, end, .Failed)
-            b.state = .Cancelled
-            b.error = "The machine stopped during this build."
+            cut_off(mut b, end, .Cancelled, "The machine stopped during this build.")
         }
         out.push(b)
     }

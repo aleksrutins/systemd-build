@@ -1,37 +1,62 @@
-image:
-  build: ./build-image
-steps:
-  - name: fetch
-    dir: systemd-build
-    commands:
-      - blood pkg fetch
+# The unit and end-to-end tests, then an archive for each architecture. They are the same archives as
+# .github/workflows/ci.yml makes. Artifact paths have no patterns, so only the directory inside is
+# named after the commit.
+jobs:
   - name: test
+    image: {build: ./build-image}
     dir: systemd-build
-    commands:
-      - blood test
+    steps:
+      - name: fetch
+        commands: [blood pkg fetch]
+      - name: test
+        commands: [blood test]
+  # Needs `docker_run_args: ["--device=/dev/kvm"]` in the server's /etc/systemd-build.yml.
+  - name: e2e
+    image: {build: ./build-image}
+    dir: systemd-build
+    steps:
+      - name: fetch
+        commands: [blood pkg fetch]
+      - name: build
+        commands: [blood build -o systemd-build]
+      - name: e2e
+        commands: [test/e2e-vm.sh]
   - name: build/x64
+    image: {build: ./build-image}
+    depends: [test, e2e]
     dir: systemd-build
-    commands: 
-      # Not tuned to one CPU, so the program runs on others too.
-      - BLOOD_CPU=generic blood build --target x86_64-unknown-linux-gnu -o dist/amd64/systemd-build
+    steps:
+      - name: fetch
+        commands: [blood pkg fetch]
+      - name: build
+        commands:
+          # Not tuned to one CPU, so the program runs on others too.
+          - BLOOD_CPU=generic blood build --target x86_64-unknown-linux-gnu -o dist/amd64/systemd-build
+      - name: package
+        commands:
+          - |
+            set -eu
+            name=systemd-build-$(git -c safe.directory="$PWD" rev-parse HEAD)-linux-amd64
+            mkdir "dist/$name"
+            cp -r dist/amd64/systemd-build install.sh systemd-build.yml README.md systemd assets "dist/$name"
+            tar -C dist --owner=0 --group=0 --numeric-owner -czf dist/systemd-build-linux-amd64.tar.gz "$name"
+    artifacts: [dist/systemd-build-linux-amd64.tar.gz]
   - name: build/arm64
+    image: {build: ./build-image}
+    depends: [test, e2e]
     dir: systemd-build
-    commands:
-      - BLOOD_CPU=generic blood build --target aarch64-unknown-linux-gnu -o dist/arm64/systemd-build
-  # The same archives as .github/workflows/ci.yml makes. Artifact paths have no patterns, so only the
-  # directory inside is named after the commit.
-  - name: package
-    dir: systemd-build
-    commands:
-      - |
-        set -eu
-        commit=$(git -c safe.directory="$PWD" rev-parse HEAD)
-        for arch in amd64 arm64; do
-          name=systemd-build-$commit-linux-$arch
-          mkdir "dist/$name"
-          cp -r "dist/$arch/systemd-build" install.sh systemd-build.yml README.md systemd assets "dist/$name"
-          tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/systemd-build-linux-$arch.tar.gz" "$name"
-        done
-artifacts:
-  - systemd-build/dist/systemd-build-linux-amd64.tar.gz
-  - systemd-build/dist/systemd-build-linux-arm64.tar.gz
+    steps:
+      - name: fetch
+        commands: [blood pkg fetch]
+      - name: build
+        commands:
+          - BLOOD_CPU=generic blood build --target aarch64-unknown-linux-gnu -o dist/arm64/systemd-build
+      - name: package
+        commands:
+          - |
+            set -eu
+            name=systemd-build-$(git -c safe.directory="$PWD" rev-parse HEAD)-linux-arm64
+            mkdir "dist/$name"
+            cp -r dist/arm64/systemd-build install.sh systemd-build.yml README.md systemd assets "dist/$name"
+            tar -C dist --owner=0 --group=0 --numeric-owner -czf dist/systemd-build-linux-arm64.tar.gz "$name"
+    artifacts: [dist/systemd-build-linux-arm64.tar.gz]

@@ -1,0 +1,68 @@
+namespace systemd_build.job
+
+test "starts each job as soon as those it depends on have succeeded" {
+    // Listed in the wrong order on purpose.
+    let lines = built("jobs:\n  - {name: release, depends: [test, build]}\n  - {name: test, sources: [https://h/dep.git]}\n  - {name: build}\n  - {name: notes, depends: [test]}", ["c1"])
+    let expected: Vec<str> = [
+        "==> job release after test, build", "==> job test", "==> job build", "==> job notes after test",
+        "run: test of i-0 in /w false", "run: build of i-0 in /w false", "run: notes of i-0 in /w false", "run: release of i-0 in /w false", "==> finished",
+    ]
+    assert lines[4] == "trust: https://h/dep.git"
+    assert lines.slice(5, lines.len()) == expected
+}
+
+test "leaves out what needs a failed job, and runs the rest" {
+    let lines = built("jobs:\n  - {name: last, depends: [mid]}\n  - {name: mid, depends: [bad]}\n  - {name: bad}\n  - {name: other}\n  - {name: after, depends: [other]}", ["c1"])
+    let expected: Vec<str> = [
+        "run: bad of i-0 in /w false", "==> job mid (did not run)", "==> job last (did not run)",
+        "run: other of i-0 in /w false", "run: after of i-0 in /w false", "failed: the job bad failed",
+    ]
+    assert lines.slice(9, lines.len()) == expected
+    assert built("jobs: [{name: bad1}, {name: ok}, {name: bad2}]", ["c1"]).contains("failed: 2 jobs failed: bad1, bad2")
+}
+
+/// Keeps every job busy until as many as `want` run at once, or a second has passed.
+priv layer Meeting(move running: std.sync.Shared<std.sync.Mutex<u64>>, move met: std.sync.Shared<std.sync.WaitFlag>, want: u64): Runner {
+    fn run(_spec: systemd_build.spec.Spec, _id: str, _work: str, _name: str, _docker: bool) -> bool {
+        let all_here = std.sync.Shared.with_mutex(running, |mut n| { n += 1; n == want })
+        std.sync.Shared.with(met, |flag| {
+            if all_here { flag.notify_all() }
+            flag.wait_timeout(1_000_000_000)
+        })
+    }
+}
+
+test "runs jobs at the same time" {
+    let .Parallel { jobs } = parse("jobs: [{name: a}, {name: b}, {name: c}]")? else { fail systemd_build.Failed { msg: "not parallel" } }
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    let result: Result<(), systemd_build.Failed> = provide { NotesInMemory(lines.share()), Meeting(std.sync.Shared.new_mutex<u64>(0), std.sync.Shared.new(std.sync.WaitFlag.new()), 3), FakeReporter, std.tasks.PoolTasks } {
+        try run_jobs(jobs, systemd_build.spec.Spec { repo: "app", git_ref: "main" }, "i-0", "/w")
+    }
+    let _ = notes_in(move lines)
+    assert result is .Ok(_)
+}
+
+/// Everything noted while the job `name` of the build file `text` runs, and how that failed.
+priv fn job_built(text: str, name: str) -> Vec<str> {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    let taken = std.sync.Mutex.new<u64>(0)
+    let file = text.clone()
+    let commits: Vec<str> = ["c1"]
+    provide { NotesInMemory(lines.share()), FakeGit(move file, move commits, taken), FakeSandbox, FakeArtifacts, FakeReporter } {
+        try { build_job("https://h", systemd_build.spec.Spec { repo: "app", git_ref: "main" }, "i-0", "/w", name)? } catch {
+            systemd_build.Failed { msg } => Notes.note("failed: $msg"),
+        }
+    }
+    let _ = std.sync.Mutex.into_inner(move taken)
+    notes_in(move lines)
+}
+
+test "gives a job the artifacts of those it depends on" {
+    let text = "jobs:\n  - {name: build, dir: app, artifacts: [out/app.bin]}\n  - {name: other, artifacts: [x]}\n  - {name: release, dir: app, depends: [build], steps: [{name: pack, commands: [tar]}], artifacts: [made]}"
+    let expected: Vec<str> = [
+        "==> preparing the workspace", "copy in: /kept/i-0/build/app.bin to /copy/app/out/app.bin", "==> step pack", "$$ tar", "exec: sh /copy/app tar",
+        "==> saving artifacts", "==> artifact made", "publish: i-0 release", "discard: /stage/i-0/release", "close: release", "==> finished",
+    ]
+    assert job_built(text, "release") == expected
+    assert job_built(text, "nope").contains("failed: build.yml has no job `nope`")
+}

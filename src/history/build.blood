@@ -3,16 +3,28 @@ namespace systemd_build.history
 @derive(Copy, Eq)
 pub enum State { Running, Succeeded, Failed, Cancelled }
 
+/// `Waiting` is only for the jobs of a parallel build, which are known before they start.
 @derive(Copy, Eq)
-pub enum PhaseState { Running, Done, Failed, Skipped, NotRun }
+pub enum PhaseState { Waiting, Running, Done, Failed, Skipped, NotRun }
 
-/// A stretch of a build: the clone, the image, one step, or saving the artifacts.
+/// A stretch of a build: the clone, the image, one step, or saving the artifacts. In a parallel
+/// build, each job is one too, and they overlap.
 pub struct Phase {
     pub name: str,
     pub start: i64,
     pub end: i64,
     pub state: PhaseState,
     pub is_step: bool,
+}
+
+/// A job of a parallel build.
+pub struct Job {
+    pub name: str,
+    pub depends: Vec<str>,
+    /// Its place among the build's phases, which tells when it ran and how it went.
+    pub phase: u64,
+    /// The job as a build of its own, with its own phases. `.None` until it starts.
+    pub run: Option<Build>,
 }
 
 pub struct Build {
@@ -29,7 +41,10 @@ pub struct Build {
     pub start: i64,
     pub end: i64,
     pub phases: Vec<Phase>,
-    /// The phase that log lines belong to now; skipped steps never become it.
+    /// Empty unless this is a parallel build.
+    pub jobs: Vec<Job>,
+    /// The phase that log lines belong to now; skipped steps never become it. In a parallel build, the
+    /// job that failed first, or else the one that started last.
     pub current: u64,
     /// The last command started, and why the build failed.
     pub command: str,

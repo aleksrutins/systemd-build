@@ -1,0 +1,92 @@
+namespace systemd_build.job
+
+/// `jobs`, but an image that several of them would build is built once, by a job of its own that they
+/// depend on. It goes in front of the first of them. `work` is the workspace of the whole build,
+/// next to which that job leaves the ID of the image. The same `jobs` always give the same answer,
+/// so every process of a build agrees on it.
+priv fn share_images(jobs: Vec<Job>, work: str) -> Vec<Job> {
+    let uses: Vec<str> = []
+    for job in jobs { if shared_context(job) is .Some(context) { uses.push(context) } }
+    let names: Vec<str> = []
+    for job in jobs { names.push(job.name.clone()) }
+    // The images built so far, and the job for each.
+    let built: Vec<str> = []
+    let builders: Vec<str> = []
+    let out: Vec<Job> = []
+    for job in jobs {
+        let .Some(context) = shared_context(job) else {
+            out.push(job.clone())
+            continue
+        }
+        if count(uses, context) < 2 {
+            out.push(job.clone())
+            continue
+        }
+        if !built.contains(context) {
+            let name = image_job_name(context, names)
+            names.push(name.clone())
+            built.push(context.clone())
+            builders.push(name.clone())
+            out.push(Job {
+                name: name.clone(), image: job.image.clone(), sources: [], steps: [], artifacts: [], depends: [],
+                image_id: .Some(id_file(work, name)),
+            })
+        }
+        let builder = ""
+        for i in 0..built.len() { if built[i] == context { builder = builders[i].clone() } }
+        let depends: Vec<str> = [builder.clone()]
+        for need in job.depends { depends.push(need.clone()) }
+        out.push(Job { image: .Some(.Built { context: job_context(job), id_file: id_file(work, builder) }), depends, ..job.clone() })
+    }
+    out
+}
+
+priv fn count(all: Vec<str>, one: str) -> u64 {
+    let n: u64 = 0
+    for a in all { if a == one { n += 1 } }
+    n
+}
+
+priv fn job_context(job: Job) -> str { if job.image is .Some(.Build { context }) { context.clone() } else { "" } }
+
+/// What `job` builds its image from, written the same way for the same place; `.None` if it builds
+/// none, or if that can differ between jobs: a path with `..` can lead to one of the job's `sources`.
+priv fn shared_context(job: Job) -> Option<str> {
+    let .Some(.Build { context }) = job.image else { return .None }
+    if context.contains("://") { return .Some(context.clone()) }
+    let parts: Vec<str> = []
+    for part in context.split("/") {
+        if part == ".." { return .None }
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    let path = std.text.join(parts, "/")
+    .Some(if context.starts_with("/") { "/$path" } else { path })
+}
+
+/// A name for the job that builds `context`, such as `image/ci`, that isn't in `taken`.
+priv fn image_job_name(context: str, taken: Vec<str>) -> str {
+    let from = context.clone()
+    if (try context.find("://")) is .Ok(scheme) {
+        // REPOSITORY:/DIRECTORY
+        let colon = context.find_from(":/", scheme + 3) ?? context.len()
+        let dir = if colon < context.len() { context[colon + 2..context.len()].clone() } else { "" }
+        let repo = context[0..colon].clone()
+        from = "${systemd_build.url.clone_dir(repo)}/$dir"
+    }
+    let name = "image"
+    for part in from.split("/") {
+        if part.is_empty() { continue }
+        name.push("/")
+        for b in std.bytes.of_str(part) { name.push(if is_name_byte(b) { std.text.from_utf8_lossy([b]) } else { "-" }) }
+    }
+    let free = name.clone()
+    let n: u64 = 2
+    while taken.contains(free) {
+        free = "$name-$n"
+        n += 1
+    }
+    free
+}
+
+/// Where the image job `name` notes the ID of its image, for the jobs that use it.
+priv fn id_file(work: str, name: str) -> str { "$work.${systemd_build.url.encode(name)}" }

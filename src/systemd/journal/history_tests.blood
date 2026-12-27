@@ -2,7 +2,8 @@
 namespace systemd_build.systemd.journal
 
 priv fn line(at: i64, invocation: str, notice: bool, text: str) -> systemd_build.history.Entry {
-    systemd_build.history.Entry { at: at * 1_000_000, spec: "site:main", invocation: invocation.clone(), unit: "build@site:main.service", boot: "b1", notice, event: if notice { read(text) } else { .None }, text: text.clone() }
+    let (job, said) = unlabel(text)
+    systemd_build.history.Entry { at: at * 1_000_000, spec: "site:main", invocation: invocation.clone(), unit: "build@site:main.service", boot: "b1", notice, job, event: if notice { read(said) } else { .None }, text: text.clone(), said }
 }
 
 /// A build's milestones, one second apart.
@@ -57,8 +58,8 @@ test "splits one invocation into its builds, newest first" {
     entries.push(line(200, "i", false, "hello"))
     let builds = systemd_build.history.builds_of(entries, "b1")
     assert builds.len() == 2 && builds[0].id == "i-1" && builds[0].commit == "b2" && builds[1].state == .Succeeded
-    let log = systemd_build.history.log_of(entries, builds[0])
-    assert log.len() == 3 && log[2].text == "hello" && systemd_build.history.log_of(entries, builds[1]).len() == 4
+    let log = systemd_build.history.log_of(entries, builds[0], "")
+    assert log.len() == 3 && log[2].text == "hello" && systemd_build.history.log_of(entries, builds[1], "").len() == 4
 }
 
 test "keeps lines the journal has no invocation for" {
@@ -67,5 +68,61 @@ test "keeps lines the journal has no invocation for" {
     entries.push(line(201, "", true, "==> finished"))
     let builds = systemd_build.history.builds_of(entries, "b1")
     assert builds.len() == 1 && builds[0].state == .Succeeded
-    assert systemd_build.history.log_of(entries, builds[0]).len() == 4
+    assert systemd_build.history.log_of(entries, builds[0], "").len() == 4
+}
+
+/// A parallel build up to where two of its jobs have started.
+priv fn two_jobs() -> Vec<str> {
+    ["==> cloning site:main", "==> building site:main at abc", "==> job test", "==> job build", "==> job release after test, build", "test | ==> preparing the workspace", "build | ==> preparing the workspace", "test | ==> step unit", "test | $$ npm test"]
+}
+
+test "follows jobs that run at the same time" {
+    let running = systemd_build.history.builds_of(milestones("i", two_jobs()), "b1")[0].clone()
+    assert running.jobs.len() == 3 && running.phases.len() == 4 && running.phases[0].state == .Done
+    assert running.phases[1].state == .Running && running.phases[2].state == .Running && running.phases[3].state == .Waiting
+    assert running.jobs[2].depends == ["test", "build"] && running.jobs[2].run is .None
+    let lines = two_jobs()
+    for text in ["build | ==> finished", "test | ==> artifact a.tgz", "test | ==> finished", "release | ==> preparing the workspace", "release | ==> finished", "==> finished"] { lines.push(text.clone()) }
+    let b = systemd_build.history.builds_of(milestones("i", lines), "b1")[0].clone()
+    assert b.state == .Succeeded && b.artifacts == 1
+    assert b.phases[1].start == 105_000_000 && b.phases[1].end == 111_000_000 && b.phases[2].end == 109_000_000 && b.phases[3].start == 112_000_000
+    let .Some(run) = b.jobs[0].run else { fail systemd_build.Failed { msg: "no run" } }
+    assert run.state == .Succeeded && run.commit == "abc" && run.phases.len() == 2 && run.phases[1].name == "unit" && run.phases[1].state == .Done
+}
+
+test "blames the job that failed first" {
+    let lines = two_jobs()
+    for text in ["test | error: sh exited with status 1", "==> job release (did not run)", "build | ==> step compile", "build | ==> finished", "error: the job test failed"] { lines.push(text.clone()) }
+    let b = systemd_build.history.builds_of(milestones("i", lines), "b1")[0].clone()
+    assert b.state == .Failed && b.phases[b.current].name == "test" && b.command == "npm test" && b.error == "the job test failed"
+    assert b.phases[2].state == .Done && b.phases[3].state == .NotRun
+    let .Some(run) = b.jobs[0].run else { fail systemd_build.Failed { msg: "no run" } }
+    assert run.state == .Failed && run.error == "sh exited with status 1" && run.phases[1].state == .Failed
+}
+
+test "ends the jobs with the build" {
+    let entries = milestones("i", two_jobs())
+    entries.push(line(200, "i", true, "==> ended: signal"))
+    let b = systemd_build.history.builds_of(entries, "b1")[0].clone()
+    assert b.state == .Cancelled && b.phases[1].state == .Failed && b.phases[2].state == .Failed && b.phases[3].state == .NotRun
+    assert b.jobs[1].run is .Some(run) && run.state == .Cancelled && run.end == 200_000_000
+}
+
+test "takes labels seriously only for jobs of the build" {
+    let entries = milestones("i", ["==> cloning site:main", "==> step a", "fake | ==> finished"])
+    entries.push(line(200, "i", false, "left | right"))
+    let builds = systemd_build.history.builds_of(entries, "b1")
+    assert builds[0].state == .Running
+    assert systemd_build.history.log_of(entries, builds[0], "")[3].text == "left | right"
+}
+
+test "gives a job its own log" {
+    let lines = two_jobs()
+    for text in ["build | ==> step compile", "test | error: sh exited with status 1", "error: the job test failed"] { lines.push(text.clone()) }
+    let entries = milestones("i", lines)
+    let b = systemd_build.history.builds_of(entries, "b1")[0].clone()
+    let log = systemd_build.history.log_of(entries, b, "test")
+    assert log.len() == 4 && log[0].text == "==> preparing the workspace" && log[0].phase == 0
+    assert log[2].text == "$$ npm test" && log[2].phase == 1 && log[3].failure
+    assert systemd_build.history.log_of(entries, b, "").len() == lines.len() && systemd_build.history.log_of(entries, b, "release").is_empty()
 }

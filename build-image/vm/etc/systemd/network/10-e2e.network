@@ -1,0 +1,6 @@
+[Match]
+Type=ether
+Driver=virtio_net
+
+[Network]
+DHCP=ipv4

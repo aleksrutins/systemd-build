@@ -3,9 +3,23 @@ namespace systemd_build.web.page
 test "offers the path on disk of each artifact" {
     let entries: Vec<systemd_build.history.Entry> = []
     for text in ["==> cloning org/app:main", "==> artifact <i>.tgz", "==> finished"] {
-        entries.push(systemd_build.history.Entry { at: 0, spec: "org/app:main", invocation: "i", unit: "build@x.service", boot: "b", notice: true, event: systemd_build.systemd.journal.read(text), text: text.clone() })
+        entries.push(systemd_build.history.Entry { at: 0, spec: "org/app:main", invocation: "i", unit: "build@x.service", boot: "b", notice: true, job: "", event: systemd_build.systemd.journal.read(text), text: text.clone(), said: text.clone() })
     }
     let builds = systemd_build.history.builds_of(entries, "b")
-    let html = outcome(builds[0], [systemd_build.artifact.Artifact { name: "<i>.tgz", size: 1 }])?.into_str()
+    let html = outcome(builds[0], [systemd_build.artifact.Artifact { name: "<i>.tgz", size: 1 }], "", "")?.into_str()
     assert html.contains("data-copy=\"/var/lib/systemd-build/artifacts/org%2Fapp%3Amain/i-0/&lt;i&gt;.tgz\"")
+}
+
+test "says how long the last build of the branch took" {
+    let done = build_from([("", "==> cloning app:main"), ("", "==> step a"), ("", "==> finished")])
+    done.id = "old-0"
+    let now = build_from([("", "==> cloning app:main")])
+    let dev = done.clone()
+    dev.spec.git_ref = "dev"
+    let page = build_page([now.clone(), dev, done.clone()], now, [], [], Filter { text: "", step: .None, near: false }, 0)?.into_str()
+    assert page.contains("when every step has finished. The last build of main took 2 s.</p>")
+    let failed = done.clone()
+    failed.id = "bad-0"
+    failed.state = .Failed
+    assert last_took([now.clone(), failed, done.clone()], now) == "" && last_took([done.clone(), now.clone()], now) == ""
 }

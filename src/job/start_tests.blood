@@ -2,15 +2,15 @@ namespace systemd_build.job
 
 /// The units that `updates` starts when every commit has the build file `text`.
 priv fn started(text: str, updates: str, repo: Option<str>, branch: Option<str>) -> Vec<str> fails { systemd_build.Failed } {
-    let lines = std.sync.Mutex.new<Vec<str>>([])
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
     let taken = std.sync.Mutex.new<u64>(0)
     let file = text.clone()
     let commits: Vec<str> = ["c1"]
-    let result: Result<(), systemd_build.Failed> = provide { NotesInMemory(lines), FakeGit(move file, move commits, taken), FakeUnits } {
+    let result: Result<(), systemd_build.Failed> = provide { NotesInMemory(lines.share()), FakeGit(move file, move commits, taken), FakeUnits } {
         try post_receive(updates, repo, branch)
     }
     let _ = std.sync.Mutex.into_inner(move taken)
-    let out = std.sync.Mutex.into_inner(move lines)
+    let out = notes_in(move lines)
     if result is .Err(e) { fail systemd_build.Failed { msg: e.msg.clone() } }
     out
 }
@@ -21,5 +21,6 @@ test "starts a unit for each pushed branch" {
     assert started("steps: []", updates, .None, .None)? == both
     let one: Vec<str> = ["start: org/app:main true false"]
     assert started("image: x\nsteps: []", updates, .Some("org/app"), .Some("main"))? == one
+    assert started("jobs:\n  - {name: a, image: x, steps: []}", updates, .Some("org/app"), .Some("main"))? == one
     assert started("", updates, .None, .None)?.is_empty()
 }

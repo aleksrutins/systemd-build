@@ -1,0 +1,129 @@
+namespace systemd_build.web.page
+
+/// The page of a build with jobs: when each ran, on one scale of time.
+pub fn waterfall_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>, now: i64) -> html.Html fails { html.Error } {
+    page(title(b), builds, .Some(b.spec.repo.clone()), b.state == .Running, state_class(b.state), html.strict"""
+    ${build_header(b, tabs(b, "")?, now)?}
+    <main>
+        ${waterfall(b, now)?}
+        <div class="columns" id="about" data-refresh>
+            <section>
+                ${jobs_outcome(b, artifacts)?}
+            </section>
+            <section>
+                ${details(b, .None)?}
+            </section>
+        </div>
+    </main>
+    """?)?
+}
+
+priv fn waterfall(b: systemd_build.history.Build, now: i64) -> html.Html fails { html.Error } {
+    let running = b.state == .Running
+    let ran = std.num.max(if running { now - b.start } else { b.end - b.start }, 1_000_000)
+    // A running build leaves some room after now.
+    let span = if running { ran * 100 / 94 } else { ran }
+    let ticks: Vec<html.Html> = []
+    let step = tick_step(span)
+    let at: i64 = 0
+    // One at the very end would have no room for its time.
+    while at < span / 20 * 19 {
+        ticks.push(html.strict"""
+        <span style="left:${share(at, span)}">${clock(at)}</span>
+        """?)
+        at += step
+    }
+    let lanes: Vec<html.Html> = []
+    for j in b.jobs { lanes.push(lane(b, j, span, now)?) }
+    let line = if running {
+        html.strict"""
+        <div class="scale now" aria-hidden="true"><span style="left:${share(ran, span)}"></span></div>
+        """?
+    } else { html.Html.empty() }
+    let clone = b.phases[0].end - b.phases[0].start
+    html.strict"""
+    <section class="waterfall" id="waterfall" aria-label="Waterfall" data-refresh>
+        <div class="scale" aria-hidden="true">
+            $ticks
+        </div>
+        <div class="lanes">
+            <div class="lane">
+                <span class="job"><b>Clone</b></span>
+                <span class="track" aria-hidden="true"><span class="ok" style="left:0;width:${share(clone, span)}"></span></span>
+                <span class="took">${duration(clone)}</span>
+            </div>
+            $lanes
+        </div>
+        $line
+    </section>
+    """?
+}
+
+/// The row of job `j`, which leads to its tab.
+priv fn lane(b: systemd_build.history.Build, j: systemd_build.history.Job, span: i64, now: i64) -> html.Html fails { html.Error } {
+    let state = job_state(b, j)
+    let long = job_length(b, j, now)
+    let awaits = awaited(b, j)
+    let blocked = blocker(b, j)
+    let why = if state == .Waiting && !awaits.is_empty() { "Waiting for ${and_list(awaits)}" } else if state == .NotRun && !blocked.is_empty() { "Needs $blocked" } else { "" }
+    let note = if why.is_empty() { html.Html.empty() } else {
+        html.strict"""
+        <span title="$why">$why</span>
+        """?
+    }
+    let took = match state {
+        .Waiting => "Waiting",
+        .Running => "${duration(long)} so far",
+        .Succeeded => duration(long),
+        .Failed => "Failed after ${duration(long)}",
+        .Cancelled => "Stopped after ${duration(long)}",
+        .NotRun => "Did not run",
+    }
+    let bar = if j.run is .Some(run) {
+        html.strict"""
+        <span style="left:${share(run.start - b.start, span)};width:${share(long, span)}">${bar_steps(run, now)?}</span>
+        """?
+    } else { html.Html.empty() }
+    html.strict"""
+    <a class="lane" href="${job_url(b.id, j.name)}" aria-label="Open the job ${j.name}, ${job_word(state)}">
+        <span class="job">
+            ${job_icon(state)?}
+            <span>
+                <b>${j.name}</b>
+                $note
+            </span>
+        </span>
+        <span class="track">$bar</span>
+        <span class="took">$took</span>
+    </a>
+    """?
+}
+
+/// The phases of a job, each as wide as it took long. The stylesheet hides a name that doesn't fit.
+priv fn bar_steps(run: systemd_build.history.Build, now: i64) -> Vec<html.Html> fails { html.Error } {
+    let out: Vec<html.Html> = []
+    for p in run.phases {
+        let long = if p.state == .Running { now - p.start } else { p.end - p.start }
+        if long <= 0 { continue }
+        let (class, took) = match p.state {
+            .Running => ("running", "${duration(long)} so far"),
+            .Failed => if run.state == .Cancelled { ("waiting", "stopped after ${duration(long)}") } else { ("failed", "failed after ${duration(long)}") },
+            _ => ("ok", duration(long)),
+        }
+        out.push(html.strict"""
+        <span class="$class" title="${p.name}, $took" style="flex-grow:${html.Css.Value.number((long / 1000 + 1).to_f32())}"><span>${p.name}</span></span>
+        """?)
+    }
+    out
+}
+
+/// `part` of `whole`, as a width.
+priv fn share(part: i64, whole: i64) -> html.Css.Value { html.Css.Value.percent(part.to_f32() * 100.0 / whole.to_f32()) }
+
+/// The time between two marks on a scale of `span`: a round one, for five marks at most.
+pub fn tick_step(span: i64) -> i64 {
+    for s in [1i64, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3600] { if span <= s * 5_000_000 { return s * 1_000_000 } }
+    let hours: i64 = 2
+    while span > hours * 18_000_000_000 { hours *= 2 }
+    hours * 3_600_000_000
+}

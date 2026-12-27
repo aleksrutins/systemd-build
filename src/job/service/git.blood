@@ -17,6 +17,8 @@ pub service Git {
     fn checkout(url: str, git_ref: str) -> Checkout fails { systemd_build.Failed };
     /// Clones `url` into a directory of its own under `work`.
     fn clone_into(work: str, url: str) fails { systemd_build.Failed };
+    /// Copies the checkout of `repo` that is in the directory `work` into a new one.
+    fn copy(work: str, repo: str) -> Checkout fails { systemd_build.Failed };
     /// The commit `branch` is at now; `""` when that can't be told.
     fn tip(url: str, branch: str) -> str;
     /// The first of the files `names` that commit `rev` has, in the repository at `dir`.

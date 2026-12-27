@@ -3,7 +3,7 @@ namespace systemd_build.job
 /// Builds the newest commit of `spec`, then again if the branch moved meanwhile: systemd ignores
 /// a start request for a unit that is already running, so nothing else would build that push.
 /// `invocation` names this start of the unit, and with a number each of its builds.
-pub fn build(repos: str, spec: systemd_build.spec.Spec, invocation: str) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
+pub fn build(repos: str, spec: systemd_build.spec.Spec, invocation: str) needs { Git, Sandbox, Artifacts, Runner, systemd_build.event.Reporter, std.tasks.Tasks } fails { systemd_build.Failed } {
     let url = repo_url(repos, spec)
     Git.trust(repos, url)?
     let n: u64 = 0

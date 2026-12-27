@@ -1,0 +1,20 @@
+namespace systemd_build.worker
+
+test "labels whole lines, however they arrive" {
+    provide { std.sys.Stdio.Capture } {
+        let lines = Lines.of("a")
+        for part in ["one\ntw", "o\n\n<5>==> step", " x\nlast"] { lines.add(std.bytes.of_str(part))? }
+        lines.finish()?
+        assert std.sys.Stdio.Capture.stdout_text()? == "a | one\na | two\na | \n<5>a | ==> step x\na | last\n"
+    }
+}
+
+test "cuts up a very long line, but no character" {
+    provide { std.sys.Stdio.Capture } {
+        let lines = Lines.of("a")
+        lines.add(std.bytes.of_str("x${"é".repeat(5000)}\n"))?
+        lines.finish()?
+        let out = std.sys.Stdio.Capture.stdout_text()?.lines()
+        assert out.len() == 2 && !out[0].contains("\u{FFFD}") && out[0].len() + out[1].len() == 10_001 + 8
+    }
+}

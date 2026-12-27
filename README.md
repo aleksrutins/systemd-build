@@ -41,6 +41,44 @@ With an image, all steps share one container and run as root in it. The workspac
 
 `artifacts` are paths relative to the workspace, each to one file; `tar` a directory first. There are no patterns. A missing file fails the build, unless a step was skipped for its branch. They go to `/var/lib/systemd-build/artifacts`, where the last 10 builds of each branch keep theirs.
 
+### Parallel jobs
+
+With `jobs` instead of `steps`, a build runs several jobs side by side:
+
+```yaml
+jobs:
+  - name: test
+    image: node:alpine
+    dir: app              # optional, where every path in the job starts
+    steps:
+      - name: test
+        commands: [npm ci, npm test]
+  - name: build/x64
+    image: node:trixie
+    dir: app
+    steps:
+      - name: build
+        commands: [npm ci, npm run build, tar -czf app.x64.tgz dist]
+    artifacts: [app.x64.tgz]
+  - name: release/x64
+    image: alpine
+    dir: app
+    depends: [test, build/x64] # optional, start when these have succeeded
+    steps:
+      - name: publish
+        commands: [./publish.sh app.x64.tgz]
+```
+
+A job takes everything a build file without `jobs` does, plus `name`, `dir` and `depends`. Next to `jobs`, nothing else is allowed at the top.
+
+- **Workspaces:** each job has its own, with the same commit. It starts with the artifacts of the jobs in its `depends`, at the paths they had there. Nothing else is shared.
+- **Failures:** jobs that depend on a failed job don't run. All others still do, and then the build fails. Each job that succeeds keeps its artifacts.
+- **Images:** either every job has an `image`, or none does, because only `build-docker@` may use Docker.
+- **Shared images:** when several jobs `build` their image from the same place, it is built once, by an extra job that they all depend on. It is named after that place, such as `image/ci` for `./ci`, and starts right away. This leaves out paths with `..`, which can lead to a job's own `sources`.
+- **Names** start with a letter or digit, and have only those and `.`, `_`, `-`, `/`.
+
+All jobs run in the build's one unit, so its limits hold for them together. There is no limit on how many run at once. In the journal, their lines start with the job's name: `build/x64 | npm run build`. In the web frontend, such a build opens on a waterfall that shows when each job ran, and each job has a tab with its own log.
+
 ## Install
 
 Needs systemd, Git and polkit, plus Docker for jobs with an image. Download the archive for your machine, `amd64` or `arm64`, from [Releases](https://github.com/aleksrutins/systemd-build/releases). It needs glibc 2.34 or newer. Unpack it and run the installer in it:
@@ -142,7 +180,7 @@ sudo systemctl stop build@app:main        # cancel
 Each directory in `src` is a namespace, such as `systemd_build.job`:
 
 - `job` reads build files and runs builds. What it needs from outside is declared as services in `job/service`.
-- `git`, `host`, `docker`, `artifact` and `systemd/cli` provide those services.
+- `git`, `host`, `docker`, `artifact`, `worker` and `systemd/cli` provide those services. `worker` runs the jobs of a parallel build, as child processes.
 - `event` is what happens during a build, and `history` puts builds back together from it. Only `systemd/journal` knows how events are written in the journal.
 - `web` serves the frontend, and `web/page` is its HTML.
 - `cli` parses the command line and picks where a job runs. `live.blood` lists the other real implementations; tests provide fakes instead.
@@ -150,10 +188,10 @@ Each directory in `src` is a namespace, such as `systemd_build.job`:
 
 ## Tests
 
-`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. CI runs both on x86-64 and arm64, and installs from the archives it builds.
+`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. `test/e2e-vm.sh` runs it in one: a virtual machine that comes with the image in `build-image`. CI runs both on x86-64 and arm64, and installs from the archives it builds.
 
 ## Releases
 
 Pushing a tag that starts with `v` runs CI on it, then publishes a GitHub release with the two archives it tested and their `SHA256SUMS`.
 
-`build.yml` builds the same two archives with systemd-build itself, on a machine of either architecture: Blood cross-compiles for the other one. Their tests run only in CI.
+`build.yml` builds the same two archives with systemd-build itself, side by side with the unit and end-to-end tests, on a machine of either architecture: Blood cross-compiles for the other one. The tests run only on the machine's own architecture. The end-to-end test needs KVM, so set `docker_run_args: ["--device=/dev/kvm"]` in `/etc/systemd-build.yml`. That gives it to every job with an image.

@@ -6,10 +6,15 @@ priv fn prepare_image(image: systemd_build.job.Image, checkout: systemd_build.jo
         .Named { name } => name.clone(),
         .Build { context } => {
             let id_file = "${checkout.work}.image"
-            systemd_build.process.exec(["docker", "build", "--iidfile", id_file.clone(), build_context(context, checkout.dir)], "")?
+            build_image_to(context, checkout, id_file)?
             systemd_build.process.capture(["cat", id_file], "")?
         },
+        .Built { id_file, .. } => systemd_build.process.capture(["cat", id_file.clone()], "")?,
     }
+}
+
+priv fn build_image_to(context: str, checkout: systemd_build.job.Checkout, id_file: str) needs { std.sys.Process } fails { systemd_build.Failed } {
+    systemd_build.process.exec(["docker", "build", "--iidfile", id_file.clone(), build_context(context, checkout.dir)], "")?
 }
 
 /// The context argument for `docker build`. A URL's `:/dir` suffix becomes Docker's own `#:dir`;

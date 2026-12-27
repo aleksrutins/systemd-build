@@ -14,6 +14,25 @@ priv fn close_phase(mut b: Build, at: i64, state: PhaseState) {
     }
 }
 
+/// Ends the build, and whatever is still going on in it.
+priv fn cut_off(mut b: Build, at: i64, state: State, why: str) {
+    close_phase(mut b, at, .Failed)
+    b.state = state
+    b.error = why.clone()
+    for i in 0..b.jobs.len() {
+        let p = b.jobs[i].phase
+        if b.phases[p].state == .Waiting { b.phases[p].state = .NotRun }
+        let .Some(run) = std.mem.replace(mut b.jobs[i].run, .None) else { continue }
+        if run.state == .Running {
+            b.phases[p].end = at
+            b.phases[p].state = .Failed
+            run.end = at
+            cut_off(mut run, at, state, why)
+        }
+        b.jobs[i].run = .Some(run)
+    }
+}
+
 /// Adds a step that never runs, so no lines belong to it. Answers which phase it is.
 priv fn pass_step(mut b: Build, name: str, at: i64, state: PhaseState) -> u64 {
     b.phases.push(Phase { name: name.clone(), start: at, end: at, state, is_step: true })

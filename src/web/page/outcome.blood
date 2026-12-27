@@ -1,60 +1,29 @@
 namespace systemd_build.web.page
 
-priv fn outcome(b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>) -> html.Html fails { html.Error } {
+/// What came of `b`, which is the job `job` if that isn't `""`. `hint` follows what a running one says.
+priv fn outcome(b: systemd_build.history.Build, artifacts: Vec<systemd_build.artifact.Artifact>, job: str, hint: str) -> html.Html fails { html.Error } {
+    let (what, all) = if job.is_empty() { ("build", "every step") } else { ("job", "every step of this job") }
     if b.state == .Running {
         return html.strict"""
         <h2 class="section">Artifacts</h2>
-        <p>Artifacts appear here when every step has finished.</p>
+        <p>Artifacts appear here when $all has finished.$hint</p>
         """?
     }
     if b.state == .Succeeded {
         if artifacts.is_empty() {
             let why = if b.artifacts > 0 {
-                html.strict"This build’s artifacts were removed. The last ${systemd_build.artifact.KEEP} builds of each branch keep theirs."?
+                html.strict"This $what’s artifacts were removed. The last ${systemd_build.artifact.KEEP} builds of each branch keep theirs."?
             } else {
-                html.strict"This build made none. To keep files from a build, list them under <code>artifacts</code> in <code>build.yml</code>."?
+                html.strict"This $what made none. To keep files from a $what, list them under ${if job.is_empty() { "" } else { "its " }}<code>artifacts</code> in <code>build.yml</code>."?
             }
             return html.strict"""
             <h2 class="section">Artifacts</h2>
             <p>$why</p>
             """?
         }
-        let rows: Vec<html.Html> = []
-        for a in artifacts {
-            let path = systemd_build.artifact.path_of(b.spec, b.id, a.name)
-            rows.push(html.strict"""
-            <tr>
-                <th scope="row">${a.name}</th>
-                <td class="quiet">${file_size(a.size)}</td>
-                <td class="end">
-                    <div>
-                        <a class="button" href="/builds/${b.id}/artifacts/${systemd_build.url.encode(a.name)}" aria-label="Download ${a.name}" download>Download</a>
-                        <button class="copy" type="button" data-copy="$path" title="$path" aria-label="Copy path of ${a.name}" hidden>
-                            <svg class="icon" aria-hidden="true" viewBox="0 0 18 18">
-                                <path d="M6.5 6.5h9v9h-9zM11.5 6.5v-4h-9v9h4" class="line idle"/>
-                                <path d="M3 9.6l4 3.9 8-8.6" class="line copied"/>
-                                <path d="M4 4l10 10M14 4L4 14" class="line refused"/>
-                            </svg>
-                        </button>
-                    </div>
-                </td>
-            </tr>
-            """?)
-        }
         return html.strict"""
         <h2 class="section">Artifacts</h2>
-        <table class="files">
-            <thead>
-                <tr>
-                    <th scope="col">File</th>
-                    <th scope="col">Size</th>
-                    <td></td>
-                </tr>
-            </thead>
-            <tbody>
-                $rows
-            </tbody>
-        </table>
+        ${file_table(b, artifacts)?}
         """?
     }
     let missed: Vec<html.Html> = []
@@ -77,6 +46,18 @@ priv fn outcome(b: systemd_build.history.Build, artifacts: Vec<systemd_build.art
     html.strict"""
     <h2 class="section">$heading</h2>
     $place
-    <p class="quiet">No artifacts. They are saved only when every step succeeds.</p>
+    <p class="quiet">No artifacts. They are saved only when $all succeeds.</p>
     """?
+}
+
+/// How long the build of the same branch before `b` took. One that didn't succeed says little about
+/// how long this one will take, so then it is `""`.
+priv fn last_took(builds: Vec<systemd_build.history.Build>, b: systemd_build.history.Build) -> str {
+    let past = false
+    for other in builds {
+        if other.id == b.id { past = true } else if past && other.spec.text() == b.spec.text() {
+            return if other.state == .Succeeded { " The last build of ${b.spec.git_ref} took ${duration(other.end - other.start)}." } else { "" }
+        }
+    }
+    ""
 }

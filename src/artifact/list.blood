@@ -1,15 +1,33 @@
 namespace systemd_build.artifact
 
-pub struct Artifact { pub name: str, pub size: u64 }
+pub struct Artifact {
+    /// Its file name; in a parallel build, after its job's directory and a `/`.
+    pub name: str,
+    pub size: u64,
+}
 
 /// The artifacts of build `id` that are still kept.
 pub fn list(spec: systemd_build.spec.Spec, id: str) -> Vec<Artifact> needs { std.sys.Fs } {
+    let out = files(build_dir(spec, id, ""), "")
+    for entry in std.sys.Fs.list(build_dir(spec, id, "")) ?? return out {
+        // A link isn't a directory here, so this stays inside.
+        if is_dir("${build_dir(spec, id, "")}/${entry.name}") {
+            for a in files("${build_dir(spec, id, "")}/${entry.name}", "${entry.name}/") { out.push(a.clone()) }
+        }
+    }
+    out
+}
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) ?? return false
+    st.kind == .Dir
+}
+
+priv fn files(dir: str, prefix: str) -> Vec<Artifact> needs { std.sys.Fs } {
     let out: Vec<Artifact> = []
-    let dir = std.path.join(spec_dir(spec), id)
-    let entries = std.sys.Fs.list(dir) ?? return out
-    for entry in entries {
+    for entry in std.sys.Fs.list(dir) ?? return out {
         let st = std.sys.Fs.lstat(std.path.join(dir, entry.name)) ?? continue
-        if st.kind == .File { out.push(Artifact { name: entry.name.clone(), size: st.len }) }
+        if st.kind == .File { out.push(Artifact { name: "$prefix${entry.name}", size: st.len }) }
     }
     out
 }

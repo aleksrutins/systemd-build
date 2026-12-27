@@ -3,6 +3,11 @@ namespace systemd_build.history
 /// Applies one line to a build. Answers the phase the line belongs to.
 priv fn apply(mut b: Build, e: Entry) -> u64 {
     b.end = e.at
+    if !e.job.is_empty() {
+        for i in 0..b.jobs.len() { if b.jobs[i].name == e.job { return apply_to_job(mut b, i, e) } }
+        // Something a command printed only looks labelled.
+        return b.current
+    }
     let .Some(event) = e.event else { return b.current }
     match event {
         .Building { commit, .. } => { b.commit = commit.clone() },
@@ -23,22 +28,20 @@ priv fn apply(mut b: Build, e: Entry) -> u64 {
             b.command = ""
         },
         .Artifact { .. } => { b.artifacts += 1 },
+        .Job { name, depends } => add_job(mut b, name, depends, e.at),
+        .JobNotRun { name } => for j in b.jobs { if j.name == name { b.phases[j.phase].state = .NotRun } },
         .Finished => {
             close_phase(mut b, e.at, .Done)
             b.state = .Succeeded
         },
         .Error { msg } => {
-            close_phase(mut b, e.at, .Failed)
-            b.state = .Failed
-            b.error = msg.clone()
+            cut_off(mut b, e.at, .Failed, msg)
         },
         .Ended { result } => {
             // Stopping a unit can also make its last command fail, so this overrules an error.
-            close_phase(mut b, e.at, .Failed)
-            b.state = if result == "signal" { State.Cancelled } else { State.Failed }
-            b.error = end_reason(result)
+            cut_off(mut b, e.at, if result == "signal" { State.Cancelled } else { State.Failed }, end_reason(result))
         },
-        .Cloning { .. } | .Source { .. } | .NoArtifact { .. } | .Moved { .. } => {},
+        .Cloning { .. } | .Preparing | .Source { .. } | .NoArtifact { .. } | .Moved { .. } => {},
     }
     b.current
 }

@@ -1,0 +1,49 @@
+namespace systemd_build.history
+
+priv fn add_job(mut b: Build, name: str, depends: Vec<str>, at: i64) {
+    // The jobs are named when the build has been cloned.
+    close_phase(mut b, at, .Done)
+    b.phases.push(Phase { name: name.clone(), start: at, end: at, state: .Waiting, is_step: true })
+    b.jobs.push(Job { name: name.clone(), depends: depends.clone(), phase: b.phases.len() - 1, run: .None })
+}
+
+/// A job of `b` that starts at `at`, as a build of its own.
+priv fn new_run(b: Build, at: i64) -> Build {
+    Build {
+        id: b.id.clone(), invocation: b.invocation.clone(), spec: b.spec.clone(), unit: b.unit.clone(), boot: b.boot.clone(),
+        image: "", commit: b.commit.clone(), subject: b.subject.clone(), state: .Running, start: at, end: at,
+        phases: [Phase { name: "Workspace", start: at, end: at, state: .Running, is_step: false }], jobs: [],
+        current: 0, command: "", error: "", artifacts: 0,
+    }
+}
+
+/// Applies a line of job `i` to it, and what that means to the whole build. Answers the job's phase.
+priv fn apply_to_job(mut b: Build, i: u64, e: Entry) -> u64 {
+    let p = b.jobs[i].phase
+    if e.event is .Some(.Preparing) {
+        b.jobs[i].run = .Some(new_run(b, e.at))
+        b.phases[p].start = e.at
+        b.phases[p].state = .Running
+        if !has_failed(b) { b.current = p }
+    }
+    b.phases[p].end = e.at
+    let .Some(run) = std.mem.replace(mut b.jobs[i].run, .None) else { return p }
+    let _ = apply(mut run, Entry { job: "", ..e.clone() })
+    if e.event is .Some(.Artifact { .. }) { b.artifacts += 1 }
+    if run.state == .Succeeded { b.phases[p].state = .Done }
+    if run.state == .Failed && b.phases[p].state != .Failed {
+        if !has_failed(b) {
+            b.current = p
+            b.command = run.command.clone()
+        }
+        b.phases[p].state = .Failed
+    }
+    b.jobs[i].run = .Some(run)
+    p
+}
+
+/// Whether a job has failed already.
+priv fn has_failed(b: Build) -> bool {
+    for p in b.phases { if p.state == .Failed { return true } }
+    false
+}

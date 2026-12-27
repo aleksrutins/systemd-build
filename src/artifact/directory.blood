@@ -1,7 +1,8 @@
 /// The artifacts that builds leave behind, on this machine's disk.
 namespace systemd_build.artifact
 
-/// Where artifacts are kept: `ROOT/<encoded repo:ref>/<build id>/<file>`.
+/// Where artifacts are kept: `ROOT/<encoded repo:ref>/<build id>/<file>`. In a parallel build, each
+/// job has a directory of its own for them: `ROOT/<encoded repo:ref>/<build id>/<encoded job>/<file>`.
 pub const ROOT: str = "/var/lib/systemd-build/artifacts"
 
 /// Builds of each branch that keep their artifacts.
@@ -10,5 +11,11 @@ pub const KEEP: u64 = 10
 /// The directory for all builds of `spec`.
 priv fn spec_dir(spec: systemd_build.spec.Spec) -> str { std.path.join(ROOT, systemd_build.url.encode(spec.text())) }
 
-/// The path of an artifact of build `id`.
+/// The directory for the artifacts of build `id`, or for those of its job `job` if that isn't `""`.
+priv fn build_dir(spec: systemd_build.spec.Spec, id: str, job: str) -> str {
+    let dir = std.path.join(spec_dir(spec), id)
+    if job.is_empty() { dir } else { std.path.join(dir, systemd_build.url.encode(job)) }
+}
+
+/// The path of an artifact of build `id`, by its `name` in `list`.
 pub fn path_of(spec: systemd_build.spec.Spec, id: str, name: str) -> str { "${spec_dir(spec)}/$id/$name" }

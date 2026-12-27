@@ -7,10 +7,10 @@ pub layer Journalctl: systemd_build.history.History needs { std.sys.Process, std
         systemd_build.history.builds_of(query(["--priority=notice"])?, boot())
     }
 
-    fn log(b: systemd_build.history.Build) -> Vec<systemd_build.history.LogLine> fails { systemd_build.Failed } {
+    fn log(b: systemd_build.history.Build, job: str) -> Vec<systemd_build.history.LogLine> fails { systemd_build.Failed } {
         let filters: Vec<str> = ["_SYSTEMD_UNIT=${b.unit}", "--since=@${b.start / 1_000_000}"]
         if b.state != .Running { filters.push("--until=@${b.end / 1_000_000 + 2}") }
-        systemd_build.history.log_of(query(filters)?, b)
+        systemd_build.history.log_of(query(filters)?, b, job)
     }
 }
 

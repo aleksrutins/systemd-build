@@ -1,0 +1,67 @@
+namespace systemd_build.job
+
+priv fn parse_jobs(doc: yaml.Doc, root: yaml.NodeId) -> Vec<Job> fails { systemd_build.Failed } {
+    let jobs: Vec<Job> = []
+    for id in systemd_build.document.items(doc, root, "jobs")? {
+        systemd_build.document.check_map(doc, id, "job", ["name", "dir", "depends", "image", "sources", "steps", "artifacts"])?
+        let .Some(name) = systemd_build.document.opt_str(doc, id, "name")? else { fail systemd_build.Failed { msg: "every job needs a `name`" } }
+        if !is_job_name(name) { fail systemd_build.Failed { msg: "job name `$name` must start with a letter or digit, and have only those and `.`, `_`, `-`, `/`" } }
+        for other in jobs { if other.name == name { fail systemd_build.Failed { msg: "two jobs are named `$name`" } } }
+        let dir = systemd_build.document.opt_str(doc, id, "dir")? ?? ""
+        if !dir.is_empty() { check_plain("`dir` of the job `$name`:", dir)? }
+        let depends = systemd_build.document.strings(doc, id, "depends")?
+        jobs.push(try { parse_job(doc, id, name, dir, depends)? } catch {
+            systemd_build.Failed { msg } => fail systemd_build.Failed { msg: "job `$name`: $msg" },
+        })
+    }
+    if jobs.is_empty() { fail systemd_build.Failed { msg: "`jobs` is empty" } }
+    for job in jobs {
+        // Only the unit for jobs with an image may use Docker, which amounts to root.
+        if job.image.is_some() != jobs[0].image.is_some() { fail systemd_build.Failed { msg: "either every job needs an `image`, or none can have one" } }
+    }
+    check_depends(jobs)?
+    jobs
+}
+
+/// Names stand in log lines and addresses, so they are kept simple.
+pub fn is_job_name(name: str) -> bool {
+    let first = true
+    for b in std.bytes.of_str(name) {
+        let mark = b == '.' || b == '_' || b == '-' || b == '/'
+        if !(mark || is_name_byte(b)) || (first && mark) { return false }
+        first = false
+    }
+    !first
+}
+
+/// Whether `b` can be in a part of a job's name, between slashes.
+priv fn is_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-'
+}
+
+/// Every dependency must be a job, and none may wait for itself through others.
+priv fn check_depends(jobs: Vec<Job>) fails { systemd_build.Failed } {
+    let names: Vec<str> = []
+    for job in jobs { names.push(job.name.clone()) }
+    for job in jobs {
+        for need in job.depends {
+            if !names.contains(need) { fail systemd_build.Failed { msg: "job `${job.name}` depends on `$need`, which isn't a job" } }
+        }
+    }
+    let done: Vec<str> = []
+    while done.len() < jobs.len() {
+        let before = done.len()
+        for job in jobs {
+            if !done.contains(job.name) && has_all(done, job.depends) { done.push(job.name.clone()) }
+        }
+        if done.len() > before { continue }
+        let stuck: Vec<str> = []
+        for name in names { if !done.contains(name) { stuck.push("`$name`") } }
+        fail systemd_build.Failed { msg: "these jobs can never start, because of a loop in `depends`: ${std.text.join(stuck, ", ")}" }
+    }
+}
+
+priv fn has_all(names: Vec<str>, wanted: Vec<str>) -> bool {
+    for name in wanted { if !names.contains(name) { return false } }
+    true
+}

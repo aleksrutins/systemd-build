@@ -210,6 +210,88 @@ has "error: artifact \`no-art/missing.txt\` is not a file the build made"
 expect finished build loud:main
 for _ in $(seq 60); do journalctl --no-pager -o cat SYSTEMD_BUILD=slow:main | grep -qF 'sleep 300' && break; sleep 0.5; done
 
+# Parallel jobs, with and without an image
+
+for kind in host docker; do
+    repo "jobs-$kind"
+    image=""; [ $kind = host ] || image="image: node:alpine,"
+    put "jobs-$kind" build.yml <<Y
+jobs:
+  - {name: make/one, $image dir: jobs-$kind, steps: [{name: a, commands: ['mkdir out && echo "from $kind" > out/file']}], artifacts: [out/file]}
+  - {name: broken, $image steps: [{name: a, commands: ['exit 3']}]}
+  - {name: use, $image dir: jobs-$kind, depends: [make/one], steps: [{name: a, commands: ['cat out/file; ls']}]}
+  - {name: never, $image depends: [broken], steps: [{name: a, commands: ['echo ran']}]}
+Y
+    push "jobs-$kind"
+done
+repo together
+put together build.yml <<'Y'
+jobs:
+  - {name: long, steps: [{name: a, commands: ['sleep 8']}]}
+  - {name: short, steps: [{name: a, commands: ['sleep 1']}]}
+  - {name: next, depends: [short], steps: [{name: a, commands: ['true']}]}
+Y
+push together
+
+expect failed build jobs-host:main
+has "use | from host"; has "==> job never (did not run)"; lacks "never | ran"; has "broken | error: sh exited with status 3"; has "error: the job broken failed"
+expect failed build-docker jobs-docker:main
+has "use | from docker"; has "==> job never (did not run)"; has "error: the job broken failed"
+expect finished build together:main
+if [ "$(grep -n '^next | ==> finished' <<<"$log" | cut -d: -f1)" -lt "$(grep -n '^long | ==> finished' <<<"$log" | cut -d: -f1)" ]; then echo "ok   jobs overlap"; else bad "jobs ran one after another"; fi
+
+# An image that several jobs build is built once, before them
+
+repo shared-image
+put shared-image ci/Dockerfile <<'Y'
+FROM node:alpine
+RUN echo made-once > /which
+Y
+put shared-image build.yml <<'Y'
+jobs:
+  - {name: one, image: {build: ./ci}, steps: [{name: a, commands: [cat /which]}]}
+  - {name: two, image: {build: ci}, steps: [{name: a, commands: [cat /which]}]}
+  - {name: other, image: node:alpine, steps: [{name: a, commands: ['true']}]}
+Y
+push shared-image
+expect finished build-docker shared-image:main
+has "==> job image/ci"; has "==> job one after image/ci"; has "==> job two after image/ci"; has "==> job other"
+has "image/ci | ==> finished"; has "one | made-once"; has "two | made-once"
+if [ "$(grep -c 'load build definition' <<<"$log")" -gt 0 ] && ! grep 'load build definition' <<<"$log" | grep -qv '^image/ci | '; then echo "ok   only the image job builds"; else bad "another job built the image"; fi
+
+repo bad-image
+put bad-image ci/Dockerfile <<'Y'
+FROM node:alpine
+RUN exit 7
+Y
+put bad-image build.yml <<'Y'
+jobs:
+  - {name: one, image: {build: ./ci}, steps: [{name: a, commands: ['true']}]}
+  - {name: two, image: {build: ./ci}, steps: [{name: a, commands: ['true']}]}
+Y
+push bad-image
+expect failed build-docker bad-image:main
+has "==> job one (did not run)"; has "==> job two (did not run)"; has "error: the job image/ci failed"
+
+# Cancelling a build with jobs stops all of its containers
+
+repo stop
+put stop build.yml <<'Y'
+jobs:
+  - {name: one, image: node:alpine, steps: [{name: a, commands: ['sleep 300']}]}
+  - {name: two, image: node:alpine, steps: [{name: a, commands: ['sleep 300']}]}
+  - {name: later, image: node:alpine, depends: [one], steps: [{name: a, commands: ['true']}]}
+Y
+push stop
+for _ in $(seq 60); do [ "$(journalctl --no-pager -o cat SYSTEMD_BUILD=stop:main | grep -c '| \$ sleep 300')" = 2 ] && break; sleep 0.5; done
+log=$(docker ps --filter label=systemd-build)
+if [ "$(docker ps --quiet --filter label=systemd-build | wc -l)" = 2 ]; then echo "ok   two jobs have containers"; else bad "wanted two containers"; fi
+systemctl stop build-docker@stop:main.service
+log=$(journalctl --no-pager -o cat -u build-docker@stop:main.service)
+has "==> ended: signal"; lacks "later | ==> preparing the workspace"
+log=$(docker ps --all --filter label=systemd-build)
+if [ -z "$(docker ps --all --quiet --filter label=systemd-build)" ]; then echo "ok   cancelling stops every job's container"; else bad "containers left after cancelling"; fi
+
 # Only the last ten builds of a branch keep theirs
 
 for _ in $(seq 10); do systemd-build submit --wait art-host:main; done
@@ -225,7 +307,12 @@ shows() { log=$(get "http://web$1"); if grep -qF -- "$2" <<<"$log"; then echo "o
 page() { echo "/builds/$(journalctl -o json --no-pager -n1 SYSTEMD_BUILD="$1" -t systemd-build | grep -o '"_SYSTEMD_INVOCATION_ID":"[0-9a-f]*' | cut -d'"' -f4)-0"; }
 
 systemctl start systemd-build-web.socket
-log=$(get "http://web$(page loud:main)/log" | grep -c '^line')
+# The journal can still be busy with so many lines, and journalctl can skip a file while it grows.
+for _ in $(seq 60); do
+    log=$(get "http://web$(page loud:main)/log" | grep -c '^line' || true)
+    [ "$log" = 60000 ] && break
+    sleep 1
+done
 if [ "$log" = 60000 ]; then echo "ok   keeps every line of a loud build"; else bad "wanted 60000 lines"; fi
 shows /assets/style.css '{'
 shows / 'aria-label="slow, running"'
@@ -245,6 +332,23 @@ log=$(get -o /dev/null -w '%{http_code}' -X POST http://web/)
 if [ "$log" = 405 ]; then echo "ok   refuses to write"; else bad "POST was not refused"; fi
 systemctl stop "$(systemd-escape --template=build@.service slow:main)"
 shows "$(page slow:main)" 'The build was cancelled.'
+
+build=$(page jobs-docker:main)
+shows "$build" '<b>make/one</b>'
+shows "$build" 'Needs broken, which failed'
+shows "$build/jobs/use" 'from docker'
+shows "$build/jobs/make%2Fone" '==&gt; artifact file'
+shows "$build/jobs/nope" 'Not found'
+shows "$build/artifacts/make%252Fone%2Ffile" 'from docker'
+
+build=$(page shared-image:main)
+shows "$build" 'aria-label="Open the job image/ci, succeeded"'
+shows "$build/jobs/image%2Fci" '==&gt; image ./ci'
+shows "$(page bad-image:main)" 'Needs image/ci, which failed'
+
+build=$(page stop:main)
+shows "$build" 'The build was cancelled. Not run: later.'
+shows "$build" 'aria-label="one, cancelled"'
 
 # A build must not be able to use the web frontend, or lead it to files only it can read
 build=$(page art-host:main)

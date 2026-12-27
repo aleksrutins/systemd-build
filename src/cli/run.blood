@@ -1,20 +1,20 @@
 namespace systemd_build.cli
 
 /// Runs `command`; answers our exit status.
-pub fn run(command: Command) -> u8 needs { std.sys.Host, systemd_build.Live } {
+pub fn run(command: Command) -> u8 needs { std.sys.Host, std.tasks.Tasks, systemd_build.Live } {
     try {
         dispatch(command)?
         0
     } catch {
         systemd_build.Failed { msg } => {
             // In a unit, this is part of the build's log.
-            if command is .RunHost { .. } | .RunDocker { .. } { systemd_build.event.Reporter.report(.Error { msg }) } else { std.sys.Stdio.eprintln("error: $msg") }
+            if command is .RunHost { .. } | .RunDocker { .. } | .RunJob { .. } { systemd_build.event.Reporter.report(.Error { msg }) } else { std.sys.Stdio.eprintln("error: $msg") }
             1
         },
     }
 }
 
-priv fn dispatch(command: Command) needs { std.sys.Host, systemd_build.Live } fails { systemd_build.Failed } {
+priv fn dispatch(command: Command) needs { std.sys.Host, std.tasks.Tasks, systemd_build.Live } fails { systemd_build.Failed } {
     match command {
         .Submit { wait, spec } => {
             let spec = systemd_build.spec.parse(spec)?
@@ -31,7 +31,16 @@ priv fn dispatch(command: Command) needs { std.sys.Host, systemd_build.Live } fa
             let config = systemd_build.config.load(systemd_build.config.PATH)?
             provide { systemd_build.docker.Docker(config.docker_run_args) } { systemd_build.job.build(config.repos, spec, systemd_build.systemd.unit.invocation())? }
         },
-        .Cleanup { spec } => systemd_build.docker.remove_containers(systemd_build.spec.parse(spec)?),
+        .RunJob { docker, spec, id, work, name } => {
+            let spec = systemd_build.spec.parse(spec)?
+            let config = systemd_build.config.load(systemd_build.config.PATH)?
+            if docker {
+                provide { systemd_build.docker.Docker(config.docker_run_args) } { systemd_build.job.build_job(config.repos, spec, id, work, name)? }
+            } else {
+                provide { systemd_build.host.Host } { systemd_build.job.build_job(config.repos, spec, id, work, name)? }
+            }
+        },
+        .Cleanup { spec } => systemd_build.docker.remove_containers(systemd_build.spec.parse(spec)?, ""),
         .LogEnd => if systemd_build.systemd.unit.unexplained_end() is .Some(result) { systemd_build.event.Reporter.report(.Ended { result }) },
         .Web { assets } => systemd_build.web.serve(assets),
     }

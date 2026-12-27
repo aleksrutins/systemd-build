@@ -28,13 +28,23 @@ priv fn route(path: str, query: str, builds: Vec<systemd_build.history.Build>) -
     if parts.len() < 3 || parts[1] != "builds" { return .None }
     for b in builds {
         if b.id != parts[2] { continue }
-        if parts.len() == 3 { return .Some(build(builds, b, query)?) }
-        if parts.len() == 4 && parts[3] == "log" { return .Some(log(b)?) }
+        if parts.len() == 3 { return build(builds, b, "", query)? }
+        if parts.len() == 4 && parts[3] == "log" { return .Some(log(b, "")?) }
         if parts.len() == 5 && parts[3] == "artifacts" { return artifact(b, decode(parts[4])) }
+        if parts.len() < 5 || parts[3] != "jobs" { return .None }
+        let job = decode(parts[4])
+        if !has_job(b, job) { return .None }
+        if parts.len() == 5 { return build(builds, b, job, query)? }
+        if parts.len() == 6 && parts[5] == "log" { return .Some(log(b, job)?) }
     }
     .None
 }
 
 priv fn not_found(builds: Vec<systemd_build.history.Build>) -> Reply fails { html.Error } {
     page(404, systemd_build.web.page.message_page(builds, "Not found", "There is nothing at this address. A build disappears when the journal drops its log.")?)
+}
+
+priv fn has_job(b: systemd_build.history.Build, name: str) -> bool {
+    for j in b.jobs { if j.name == name { return true } }
+    false
 }

@@ -1,0 +1,34 @@
+namespace systemd_build.job
+
+/// The error in a build file with these `jobs`, each given as `name: ...` and so on.
+priv fn jobs_error(jobs: Vec<str>) -> str {
+    let text = "jobs:"
+    for job in jobs { text.push("\n  - {$job}") }
+    error_of(text)
+}
+
+test "parses a build file with jobs" {
+    let plan = parse("jobs:\n  - name: test\n    image: node:alpine\n    dir: app\n    steps:\n      - {name: a, commands: [x]}\n      - {name: b, dir: web, commands: [y]}\n    artifacts: [out/app.tgz]\n  - name: release/x64\n    image: alpine\n    depends: [test]\n    steps: [{name: c, commands: [z]}]\n")?
+    let .Parallel { jobs } = plan else { fail systemd_build.Failed { msg: "not parallel" } }
+    assert plan.image() is .Some(.Named { name }) && name == "node:alpine"
+    assert jobs.len() == 2 && jobs[1].name == "release/x64" && jobs[1].depends == ["test"]
+    // Everything in a job starts from its `dir`.
+    assert jobs[0].steps[0].dir == Option.Some("app") && jobs[0].steps[1].dir == Option.Some("app/web") && jobs[0].artifacts[0] == "app/out/app.tgz"
+    assert jobs[1].steps[0].dir is .None
+}
+
+test "rejects jobs that can't work" {
+    assert error_of("steps: []\njobs: []") == "`steps` can't be next to `jobs`: put it in a job"
+    assert error_of("image: x\njobs: []") == "`image` can't be next to `jobs`: put it in a job"
+    assert error_of("jobs: []") == "`jobs` is empty" && error_of("jobs:") == "`jobs` is empty"
+    assert jobs_error(["steps: []"]) == "every job needs a `name`"
+    assert jobs_error(["name: a b"]).starts_with("job name `a b` must start with") && jobs_error(["name: .a"]).starts_with("job name")
+    assert jobs_error(["name: a", "name: a"]) == "two jobs are named `a`"
+    assert jobs_error(["name: a, step: []"]) == "job has an unknown key `step`"
+    assert jobs_error(["name: a, dir: ../b"]) == "`dir` of the job `a`: `../b` must be a plain path inside the workspace"
+    assert jobs_error(["name: a, artifacts: [/etc/passwd]"]).starts_with("job `a`: artifact")
+    assert jobs_error(["name: a, image: x", "name: b"]) == "either every job needs an `image`, or none can have one"
+    assert jobs_error(["name: a, depends: [b]"]) == "job `a` depends on `b`, which isn't a job"
+    assert jobs_error(["name: a", "name: b, depends: [a, d]", "name: c, depends: [b]", "name: d, depends: [c]"]) == "these jobs can never start, because of a loop in `depends`: `b`, `c`, `d`"
+    assert jobs_error(["name: a, depends: [a]"]).contains("a loop in `depends`: `a`")
+}
