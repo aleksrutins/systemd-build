@@ -23,7 +23,7 @@ jobs:
         commands: [test/e2e-vm.sh]
   - name: build/x64
     image: {build: ./build-image}
-    depends: [test, e2e]
+    depends: [test]
     dir: systemd-build
     steps:
       - name: fetch
@@ -43,7 +43,7 @@ jobs:
     artifacts: [dist/systemd-build-linux-amd64.tar.gz]
   - name: build/arm64
     image: {build: ./build-image}
-    depends: [test, e2e]
+    depends: [test]
     dir: systemd-build
     steps:
       - name: fetch
