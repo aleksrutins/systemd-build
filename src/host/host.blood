@@ -2,16 +2,20 @@
 namespace systemd_build.host
 
 pub layer Host: systemd_build.job.Sandbox needs { std.sys.Process } {
-    fn refuses(image: Option<systemd_build.job.Image>) -> Option<str> {
-        if image is .Some(_) { .Some("this job has an image: start it as build-docker@") } else { .None }
-    }
+    fn place() -> systemd_build.job.Place { .Host }
 
     fn build_image(_image: systemd_build.job.Image, _checkout: systemd_build.job.Checkout, _id_file: str) fails { systemd_build.Failed } {
         fail systemd_build.Failed { msg: "images can only be built by build-docker@" }
     }
 
-    fn open(_spec: systemd_build.spec.Spec, _job: str, _image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout, _clones: Vec<str>) -> systemd_build.job.Room {
-        systemd_build.job.Room { id: "", root: checkout.work.clone() }
+    fn build_disk(_spec: systemd_build.spec.Spec, _image: Option<systemd_build.job.Image>, _checkout: systemd_build.job.Checkout, _dir: str) fails { systemd_build.Failed } {
+        fail systemd_build.Failed { msg: "virtual machines only run in build-vm@" }
+    }
+
+    fn delete_disk(_dir: str) {}
+
+    fn open(_spec: systemd_build.spec.Spec, _job: systemd_build.job.Job, checkout: systemd_build.job.Checkout, _clones: Vec<str>) -> systemd_build.job.Room {
+        systemd_build.job.Room { id: "", root: checkout.work.clone(), vm: false }
     }
 
     fn exec(_room: systemd_build.job.Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
@@ -28,5 +32,5 @@ pub layer Host: systemd_build.job.Sandbox needs { std.sys.Process } {
     }
 
     /// systemd deletes the workspace with the unit's private `/var/tmp`.
-    fn close(_spec: systemd_build.spec.Spec, _job: str) {}
+    fn close(_spec: systemd_build.spec.Spec, _job: systemd_build.job.Job, _checkout: systemd_build.job.Checkout) {}
 }

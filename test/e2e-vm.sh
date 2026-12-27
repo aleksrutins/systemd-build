@@ -17,14 +17,14 @@ esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-tar -cf "$tmp/in.tar" systemd-build install.sh systemd-build.yml README.md systemd assets test/e2e.sh
+tar -cf "$tmp/in.tar" systemd-build install.sh systemd-build.yml README.md systemd assets vm test/e2e.sh
 truncate -s 4096 "$tmp/result"
 cpus=$(nproc)
 
 # The machine's own disk comes first, so it is vda; changes to it go to a temporary file.
 # The time is passed on because on arm64 the machine doesn't read its hardware clock. The test's output comes through hvc0.
 status=0
-timeout --foreground 900 "${qemu[@]}" -accel kvm -cpu host -smp $((cpus < 4 ? cpus : 4)) -m 2048 \
+timeout --foreground 3300 "${qemu[@]}" -accel kvm -cpu host -smp $((cpus < 4 ? cpus : 4)) -m 5120 \
     -nodefaults -no-reboot -display none -netdev user,id=net -device virtio-net-pci,netdev=net,romfile= \
     -kernel "$vm/vmlinuz" -append "root=/dev/vda rw console=$console quiet systemd.getty_auto=no panic=-1 systemd.clock_usec=$(date +%s)000000" \
     -drive "file=$vm/disk.qcow2,if=none,id=root,snapshot=on" -device virtio-blk-pci,drive=root \

@@ -4,10 +4,10 @@ namespace systemd_build.job
 /// for this build, and not for one before it.
 priv fn build_checkout(repos: str, spec: systemd_build.spec.Spec, id: str, first: bool, checkout: Checkout) needs { Git, Sandbox, Artifacts, Runner, systemd_build.event.Reporter, std.tasks.Tasks } fails { systemd_build.Failed } {
     let .Some(plan) = load(checkout.dir, "HEAD")? else { fail systemd_build.Failed { msg: "no build.yml" } }
-    if Sandbox.refuses(plan.image()) is .Some(why) {
-        // A push that adds or removes `image` starts the other unit itself.
+    if plan.place() != Sandbox.place() {
+        // A push that adds or removes `image` or `runs-on` starts the other unit itself.
         if !first { return }
-        fail systemd_build.Failed { msg: why }
+        fail systemd_build.Failed { msg: "this build needs another unit: start it as ${plan.place().unit().replace(".service", "")}" }
     }
     match plan {
         .Single { job } => {
@@ -17,7 +17,11 @@ priv fn build_checkout(repos: str, spec: systemd_build.spec.Spec, id: str, first
         .Parallel { jobs } => {
             // Before any job runs: they share one Git configuration, which only one can write at a time.
             for job in jobs { trust_sources(repos, job, checkout)? }
-            run_jobs(share_images(jobs, checkout.work), spec, id, checkout.work)?
+            let all = share_images(share_disks(jobs, checkout.work), checkout.work)
+            let ran: Result<(), systemd_build.Failed> = try run_jobs(all, spec, id, checkout.work, plan.place())
+            // They are large, and the unit may go on with the next commit.
+            for job in all { if job.output is .Some(.Disk { dir }) { Sandbox.delete_disk(dir) } }
+            ran?
         },
     }
 }
@@ -28,13 +32,17 @@ pub fn build_job(repos: str, spec: systemd_build.spec.Spec, id: str, work: str, 
     systemd_build.event.Reporter.report(.Preparing)
     let checkout = Git.copy(work, systemd_build.url.clone_dir(repo_url(repos, spec)))?
     let .Some(.Parallel { jobs: listed }) = load(checkout.dir, "HEAD")? else { fail systemd_build.Failed { msg: "build.yml has no jobs" } }
-    let jobs = share_images(listed, work)
+    let jobs = share_images(share_disks(listed, work), work)
     let found: Option<Job> = .None
     for job in jobs { if job.name == name { found = .Some(job.clone()) } }
     let .Some(job) = found else { fail systemd_build.Failed { msg: "build.yml has no job `$name`" } }
-    if job.image_id is .Some(file) && job.image is .Some(image) {
-        systemd_build.event.Reporter.report(.Image { name: image.name() })
-        Sandbox.build_image(image, checkout, file)?
+    if job.output is .Some(output) {
+        clone_sources(job, checkout)?
+        report_image(job)
+        match output {
+            .Image { id_file } => if job.image is .Some(image) { Sandbox.build_image(image, checkout, id_file)? },
+            .Disk { dir } => Sandbox.build_disk(spec, job.image, checkout, dir)?,
+        }
         systemd_build.event.Reporter.report(.Finished)
         return
     }
@@ -47,12 +55,17 @@ pub fn build_job(repos: str, spec: systemd_build.spec.Spec, id: str, work: str, 
 /// `needed` are the jobs whose artifacts this one starts with.
 priv fn run_job(job: Job, needed: Vec<Job>, spec: systemd_build.spec.Spec, id: str, checkout: Checkout) needs { Git, Sandbox, Artifacts, systemd_build.event.Reporter } fails { systemd_build.Failed } {
     clone_sources(job, checkout)?
-    if job.image is .Some(image) { systemd_build.event.Reporter.report(.Image { name: image.name() }) }
-    defer Sandbox.close(spec, job.name)
-    let room = Sandbox.open(spec, job.name, job.image, checkout, clone_dirs(job, checkout))?
+    report_image(job)
+    defer Sandbox.close(spec, job, checkout)
+    let room = Sandbox.open(spec, job, checkout, clone_dirs(job, checkout))?
     for from in needed { bring_artifacts(from, spec, id, room)? }
     let skipped = run_steps(job, spec.git_ref, room)?
     save_artifacts(job, spec, id, room, skipped)?
+}
+
+priv fn report_image(job: Job) needs { systemd_build.event.Reporter } {
+    let name = if job.image is .Some(image) { image.name() } else { "" }
+    if job.vm { systemd_build.event.Reporter.report(.Machine { image: name }) } else if !name.is_empty() { systemd_build.event.Reporter.report(.Image { name }) }
 }
 
 /// The directories in the workspace that hold the job's repositories: its own, then its sources.

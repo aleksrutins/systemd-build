@@ -3,7 +3,7 @@ namespace systemd_build.systemd.journal
 test "reads back the events it writes" {
     let events: Vec<systemd_build.event.Event> = [
         .Cloning { spec: "site:main" }, .Building { spec: "site:main", commit: "abc" }, .Commit { subject: "Fix: a thing at last" },
-        .Image { name: "node:alpine" }, .Step { name: "test it" }, .StepSkipped { name: "deploy it", only: "prod" }, .StepNotRun { name: "tidy up" },
+        .Image { name: "node:alpine" }, .Machine { image: "./ci" }, .Machine { image: "" }, .Step { name: "test it" }, .StepSkipped { name: "deploy it", only: "prod" }, .StepNotRun { name: "tidy up" },
         .Command { text: "npm test" }, .Job { name: "test", depends: [] }, .Job { name: "release/x64", depends: ["test", "build/x64"] }, .JobNotRun { name: "release/x64" }, .Preparing, .SavingArtifacts, .Artifact { name: "a.tgz" }, .Finished, .Error { msg: "sh exited" }, .Ended { result: "timeout" },
     ]
     for event in events {

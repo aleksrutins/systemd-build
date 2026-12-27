@@ -27,7 +27,7 @@ test "builds an image that several jobs use once, in a job of its own" {
         "docs: build ./docs < ", "build: from /w.image%2Fci < image/ci, test",
     ]
     assert outline(jobs) == expected
-    assert jobs[1].image_id == Option.Some("/w.image%2Fci") && jobs[2].image_id is .None
+    assert jobs[1].output is .Some(.Image { id_file }) && id_file == "/w.image%2Fci" && jobs[2].output is .None
     // It is still called what the build file calls it.
     assert jobs[4].image is .Some(image) && image.name() == "ci/"
 }
@@ -42,12 +42,12 @@ test "leaves images alone that no two jobs build" {
 }
 
 test "names image jobs after what they build" {
-    assert image_job_name("", []) == "image"
-    assert image_job_name("ci/my image", []) == "image/ci/my-image"
-    assert image_job_name("https://h:8443/org/tools.git:/sub/dir", []) == "image/tools/sub/dir"
-    assert image_job_name("https://h/tools.git", []) == "image/tools"
-    assert image_job_name("ci", ["image/ci", "image/ci-2"]) == "image/ci-3"
-    assert is_job_name(image_job_name("é/.x", []))
+    assert image_job_name("image", "", []) == "image"
+    assert image_job_name("image", "ci/my image", []) == "image/ci/my-image"
+    assert image_job_name("image", "https://h:8443/org/tools.git:/sub/dir", []) == "image/tools/sub/dir"
+    assert image_job_name("image", "https://h/tools.git", []) == "image/tools"
+    assert image_job_name("image", "ci", ["image/ci", "image/ci-2"]) == "image/ci-3"
+    assert is_job_name(image_job_name("image", "é/.x", []))
 }
 
 test "builds the image in the image job, and only uses it in the others" {

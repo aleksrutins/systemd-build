@@ -3,7 +3,7 @@ namespace systemd_build.job
 priv fn parse_jobs(doc: yaml.Doc, root: yaml.NodeId) -> Vec<Job> fails { systemd_build.Failed } {
     let jobs: Vec<Job> = []
     for id in systemd_build.document.items(doc, root, "jobs")? {
-        systemd_build.document.check_map(doc, id, "job", ["name", "dir", "depends", "image", "sources", "steps", "artifacts"])?
+        systemd_build.document.check_map(doc, id, "job", ["name", "dir", "depends", "runs-on", "image", "sources", "steps", "artifacts"])?
         let .Some(name) = systemd_build.document.opt_str(doc, id, "name")? else { fail systemd_build.Failed { msg: "every job needs a `name`" } }
         if !is_job_name(name) { fail systemd_build.Failed { msg: "job name `$name` must start with a letter or digit, and have only those and `.`, `_`, `-`, `/`" } }
         for other in jobs { if other.name == name { fail systemd_build.Failed { msg: "two jobs are named `$name`" } } }
@@ -16,8 +16,8 @@ priv fn parse_jobs(doc: yaml.Doc, root: yaml.NodeId) -> Vec<Job> fails { systemd
     }
     if jobs.is_empty() { fail systemd_build.Failed { msg: "`jobs` is empty" } }
     for job in jobs {
-        // Only the unit for jobs with an image may use Docker, which amounts to root.
-        if job.image.is_some() != jobs[0].image.is_some() { fail systemd_build.Failed { msg: "either every job needs an `image`, or none can have one" } }
+        // The others need a unit that may use Docker, which amounts to root. Only their commands don't run in the unit itself.
+        if (job.place() == .Host) != (jobs[0].place() == .Host) { fail systemd_build.Failed { msg: "either every job needs an `image` or `runs-on: vm`, or none can have one" } }
     }
     check_depends(jobs)?
     jobs

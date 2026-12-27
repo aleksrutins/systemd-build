@@ -1,0 +1,14 @@
+[Unit]
+Description=Commands of the build
+# When the machine is up, so commands can count on its services.
+After=multi-user.target
+
+[Service]
+ExecStart=/bin/sh /usr/lib/systemd-build/agent
+TasksMax=infinity
+LimitNOFILE=524288
+OOMScoreAdjust=-900
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

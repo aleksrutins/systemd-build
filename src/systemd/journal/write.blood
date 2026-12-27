@@ -13,6 +13,7 @@ pub fn write(event: systemd_build.event.Event) -> str {
         .Preparing => "==> preparing the workspace",
         .Source { url } => "==> source $url",
         .Image { name } => "==> image $name",
+        .Machine { image } => "==> virtual machine from ${if image.is_empty() { THIS_MACHINE.clone() } else { image.clone() }}",
         .Step { name } => "==> step $name",
         .StepSkipped { name, only } => "==> step $name$SKIPPED$only)",
         .StepNotRun { name } => "==> step $name$NOT_RUN",
@@ -27,6 +28,8 @@ pub fn write(event: systemd_build.event.Event) -> str {
     }
 }
 
+/// No image has a name with spaces.
+priv const THIS_MACHINE: str = "this machine"
 priv const SKIPPED: str = " (skipped: only for "
 priv const NOT_RUN: str = " (did not run)"
 priv const AFTER: str = " after "

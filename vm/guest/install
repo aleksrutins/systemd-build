@@ -1,0 +1,26 @@
+#!/bin/sh
+# Prepares the root directory $1 to run as a virtual machine.
+set -eu
+root=$1
+here=$(dirname "$0")
+for dir in dev proc sys run tmp var/tmp root home srv mnt media var/log var/lib var/cache etc usr/lib/systemd-build/bin; do mkdir -p "$root/$dir"; done
+chmod 1777 "$root/tmp" "$root/var/tmp"
+chmod 700 "$root/root"
+[ -e "$root/var/run" ] || [ -L "$root/var/run" ] || ln -s /run "$root/var/run"
+cp "$here/init" "$here/agent" "$root/usr/lib/systemd-build/"
+chmod 755 "$root/usr/lib/systemd-build/init"
+
+# Each can be a link to somewhere that isn't there yet.
+rm -f "$root/etc/resolv.conf" "$root/etc/hosts" "$root/etc/hostname" "$root/etc/machine-id"
+echo 'nameserver 10.0.2.3' >"$root/etc/resolv.conf"
+printf '127.0.0.1 localhost vm\n::1 localhost\n' >"$root/etc/hosts"
+echo vm >"$root/etc/hostname"
+# Empty, not missing: then systemd makes one up at each boot, and doesn't take it for a first boot,
+# which would enable services.
+: >"$root/etc/machine-id"
+
+if [ -x "$root/usr/lib/systemd/systemd" ] || [ -x "$root/lib/systemd/systemd" ]; then
+    mkdir -p "$root/etc/systemd/system/multi-user.target.wants"
+    cp "$here/systemd-build-agent.service" "$root/etc/systemd/system/"
+    ln -sf ../systemd-build-agent.service "$root/etc/systemd/system/multi-user.target.wants/"
+fi

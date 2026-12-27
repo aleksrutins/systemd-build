@@ -9,9 +9,34 @@ priv fn terminal(b: systemd_build.history.Build, job: str) -> str {
     "journalctl --since @${b.start / 1_000_000}$until SYSTEMD_BUILD='$spec'$only"
 }
 
+/// Where the commands of `b` run. If it is a job, it depends on `depends`.
+priv fn runs_in(b: systemd_build.history.Build, depends: Vec<str>) -> str {
+    if b.vm { return if b.image.is_empty() { "Virtual machine, a copy of this machine" } else { "Virtual machine, ${b.image}" } }
+    if b.unit.starts_with("build@") { return "This machine, no image" }
+    if !b.unit.starts_with("build-vm@") { return if !b.jobs.is_empty() { "Docker, one container per job" } else if b.image.is_empty() { "Docker" } else { "Docker, ${b.image}" } }
+    if !b.jobs.is_empty() {
+        let vms = false
+        let containers = false
+        for j in b.jobs { if in_vm(j) { vms = true } else { containers = true } }
+        return if !vms { "Docker, one container per job" } else if containers { "Docker and virtual machines, one per job" } else { "Virtual machines, one per job" }
+    }
+    // A job that hasn't started doesn't say where it will run.
+    for name in depends { if makes_disk(name) { return "Virtual machine" } }
+    if b.image.is_empty() { "Docker" } else { "Docker, ${b.image}" }
+}
+
+priv fn in_vm(j: systemd_build.history.Job) -> bool {
+    if j.run is .Some(run) && run.vm { return true }
+    for name in j.depends { if makes_disk(name) { return true } }
+    makes_disk(j.name)
+}
+
+/// Whether the job `name` is one that a build adds to make the disk of a virtual machine.
+priv fn makes_disk(name: str) -> bool { name.starts_with("vm/") }
+
 /// `job` is the job that `b` is, if it is one.
 priv fn details(b: systemd_build.history.Build, job: Option<systemd_build.history.Job>) -> html.Html fails { html.Error } {
-    let runs = if b.unit.starts_with("build-docker@") { if !b.jobs.is_empty() { "Docker, one container per job" } else if b.image.is_empty() { "Docker" } else { "Docker, ${b.image}" } } else { "This machine, no image" }
+    let runs = runs_in(b, if job is .Some(j) { j.depends.clone() } else { [] })
     let (name, after) = if job is .Some(j) {
         (j.name.clone(), html.strict"""
         <div>

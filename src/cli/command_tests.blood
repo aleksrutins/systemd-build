@@ -23,7 +23,9 @@ test "post-receive takes its options in any order" {
 test "the units' command lines parse" {
     assert cli.parse<Command>(["run-host", "--", "app:main"])? is .RunHost { spec: "app:main" }
     assert cli.parse<Command>(["run-docker", "--", "app:main"])? is .RunDocker { spec: "app:main" }
-    assert cli.parse<Command>(["run-job", "--docker", "--", "app:main", "i-0", "/w", "a/b"])? is .RunJob { docker: true, spec: "app:main", id: "i-0", work: "/w", name: "a/b" }
+    assert cli.parse<Command>(["run-vm", "--", "app:main"])? is .RunVm { spec: "app:main" }
+    assert cli.parse<Command>(["run-job", "--docker", "--", "app:main", "i-0", "/w", "a/b"])? is .RunJob { docker: true, vm: false, spec: "app:main", id: "i-0", work: "/w", name: "a/b" }
+    assert cli.parse<Command>(["run-job", "--vm", "--", "app:main", "i-0", "/w", "a/b"])? is .RunJob { docker: false, vm: true, .. }
     assert cli.parse<Command>(["cleanup", "--", "app:main"])? is .Cleanup { spec: "app:main" }
     assert cli.parse<Command>(["log-end"])? is .LogEnd
     assert cli.parse<Command>(["web", "/usr/local/share/systemd-build"])? is .Web { assets: "/usr/local/share/systemd-build" }

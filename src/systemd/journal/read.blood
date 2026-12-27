@@ -16,6 +16,7 @@ pub fn read(line: str) -> Option<systemd_build.event.Event> {
     }
     if after(line, "==> commit ") is .Some(subject) { return .Some(.Commit { subject }) }
     if after(line, "==> image ") is .Some(name) { return .Some(.Image { name }) }
+    if after(line, "==> virtual machine from ") is .Some(image) { return .Some(.Machine { image: if image == THIS_MACHINE { "" } else { image } }) }
     if line == "==> saving artifacts" { return .Some(.SavingArtifacts) }
     if after(line, "==> artifact ") is .Some(name) { return .Some(.Artifact { name }) }
     if line == "==> finished" { return .Some(.Finished) }

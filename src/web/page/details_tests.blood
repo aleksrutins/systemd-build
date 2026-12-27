@@ -1,0 +1,13 @@
+namespace systemd_build.web.page
+
+test "says where a build and its jobs run" {
+    let unit = "build-vm@app:main.service"
+    let b = systemd_build.history.Build { unit: unit.clone(), ..build_from([("", "==> cloning app:main"), ("", "==> job vm/ci"), ("", "==> job a after vm/ci"), ("", "==> job b"), ("vm/ci", "==> preparing the workspace"), ("vm/ci", "==> virtual machine from ./ci")]) }
+    assert runs_in(b, []) == "Docker and virtual machines, one per job"
+    assert b.jobs[0].run is .Some(run) && runs_in(run, []) == "Virtual machine, ./ci"
+    let waiting = systemd_build.history.Build { jobs: [], ..b.clone() }
+    assert runs_in(waiting, b.jobs[1].depends) == "Virtual machine" && runs_in(waiting, b.jobs[2].depends) == "Docker"
+    let one = systemd_build.history.Build { unit, ..build_from([("", "==> cloning app:main"), ("", "==> virtual machine from this machine")]) }
+    assert runs_in(one, []) == "Virtual machine, a copy of this machine"
+    assert runs_in(build_from([("", "==> cloning app:main")]), []) == "This machine, no image"
+}

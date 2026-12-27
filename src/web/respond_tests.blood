@@ -16,7 +16,7 @@ priv layer Broken: systemd_build.history.History {
 priv fn sample(id: str, repo: str, branch: str) -> systemd_build.history.Build {
     systemd_build.history.Build {
         id: id.clone(), invocation: "i", spec: systemd_build.spec.Spec { repo: repo.clone(), git_ref: branch.clone() }, unit: "build@x.service", boot: "b",
-        image: "", commit: "", subject: "", state: .Succeeded, start: 0, end: 1_000_000,
+        image: "", vm: false, commit: "", subject: "", state: .Succeeded, start: 0, end: 1_000_000,
         phases: [systemd_build.history.Phase { name: "Clone", start: 0, end: 1_000_000, state: .Done, is_step: false }], jobs: [],
         current: 0, command: "", error: "", artifacts: 0,
     }

@@ -4,11 +4,11 @@
 namespace systemd_build.worker
 
 pub layer Child: systemd_build.job.Runner needs { std.sys.Process, std.sys.Stdio } {
-    fn run(spec: systemd_build.spec.Spec, id: str, work: str, name: str, docker: bool) -> bool {
+    fn run(spec: systemd_build.spec.Spec, id: str, work: str, name: str, place: systemd_build.job.Place) -> bool {
         try {
             let cmd = std.sys.command(std.sys.Process.self_path()?)
             std.sys.arg(mut cmd, "run-job")
-            if docker { std.sys.arg(mut cmd, "--docker") }
+            match place { .Host => {}, .Docker => std.sys.arg(mut cmd, "--docker"), .Vm => std.sys.arg(mut cmd, "--vm") }
             for a in ["--", spec.text(), id.clone(), work.clone(), name.clone()] { std.sys.arg(mut cmd, a) }
             match follow(cmd, name)? {
                 .Code { code } if code == 0 => true,

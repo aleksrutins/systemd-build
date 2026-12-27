@@ -18,6 +18,9 @@ esac
 
 install -Dm755 systemd-build "$prefix/bin/systemd-build"
 install -Dm644 -t "$prefix/share/systemd-build" assets/*
+for file in Dockerfile docker-disk; do install -Dm644 -t "$prefix/share/systemd-build/vm" "vm/$file"; done
+for file in host-disk kernel; do install -Dm755 -t "$prefix/share/systemd-build/vm" "vm/$file"; done
+install -Dm644 -t "$prefix/share/systemd-build/vm/guest" vm/guest/*
 install -d /etc/systemd/system
 for unit in systemd/*.service systemd/*.socket; do
     sed "s|/usr/local/|$prefix/|g" "$unit" | install -m644 /dev/stdin "/etc/systemd/system/${unit##*/}"

@@ -31,11 +31,11 @@ push() {
     as_git git -C "$dir" push -q origin "${@:-main}"
 }
 
-# expect finished|failed TEMPLATE SPEC: waits for that build and keeps its log in $log.
+# expect finished|failed TEMPLATE SPEC [SECONDS]: waits for that build and keeps its log in $log.
 expect() {
     local unit result=""
     unit=$(systemd-escape --template="$2@.service" "$3")
-    for _ in $(seq 120); do
+    for _ in $(seq "${4:-120}"); do
         log=$(journalctl --no-pager -o cat -u "$unit")
         case $log in
             *"Finished $unit"*) result=finished; break ;;
@@ -291,6 +291,69 @@ log=$(journalctl --no-pager -o cat -u build-docker@stop:main.service)
 has "==> ended: signal"; lacks "later | ==> preparing the workspace"
 log=$(docker ps --all --filter label=systemd-build)
 if [ -z "$(docker ps --all --quiet --filter label=systemd-build)" ]; then echo "ok   cancelling stops every job's container"; else bad "containers left after cancelling"; fi
+
+# Virtual machines: a copy of this machine, and one from an image next to a container
+
+# Without KVM, as in most virtual machines on arm64, QEMU emulates the processor. That is slow, but tests all else.
+if ! [ -c /dev/kvm ]; then
+    echo "note: no /dev/kvm here, so virtual machines are emulated"
+    case $(uname -m) in
+        # The interrupt controller of the host is only there with KVM.
+        aarch64) emulate='"-machine", "virt,gic-version=3", "-cpu", "cortex-a72"' ;;
+        *) emulate='"-cpu", "max"' ;;
+    esac
+    # These come after the program's own: QEMU tries KVM first, and takes the last of the others.
+    echo "qemu_args: [\"-accel\", \"tcg,tb-size=128\", $emulate, \"-m\", \"1024\"]" >>/etc/systemd-build.yml
+fi
+repo vm-single
+put vm-single build.yml <<'Y'
+runs-on: vm
+steps:
+  - name: a
+    dir: vm-single
+    commands: ['id -un', 'systemctl is-active multi-user.target', 'git log -1 --format=git-works-%s', 'cat /etc/shadow | grep -c "[$]" || echo no-passwords', 'printf open', 'echo made > out.txt']
+artifacts: [vm-single/out.txt]
+Y
+push vm-single
+expect finished build-vm vm-single:main 1500
+has "==> virtual machine from this machine"; has root; has active; has git-works-test; has no-passwords; has open; has "==> artifact out.txt"
+
+repo vm-jobs
+put vm-jobs ci/Dockerfile <<'Y'
+FROM node:alpine
+ENV FROM_IMAGE=yes
+Y
+put vm-jobs build.yml <<'Y'
+jobs:
+  - {name: make, runs-on: vm, image: {build: ./ci}, steps: [{name: a, commands: ['node -p "6*7"', 'echo "env $FROM_IMAGE"', 'echo "echo ran-it" > run; chmod +x run']}], artifacts: [run]}
+  - {name: use, runs-on: vm, image: {build: ci}, depends: [make], steps: [{name: a, commands: ['./run', 'wget -qO- http://example.com | grep -c "<title>"']}]}
+  - {name: container, image: {build: ./ci}, depends: [make], steps: [{name: a, commands: ['./run']}]}
+  - {name: bad, runs-on: vm, image: {build: ./ci}, steps: [{name: a, commands: ['exit 3']}]}
+  - {name: off, runs-on: vm, image: {build: ./ci}, steps: [{name: a, commands: ['poweroff -f; sleep 60']}]}
+Y
+push vm-jobs
+expect failed build-vm vm-jobs:main 1500
+has "==> job vm/ci after image/ci"; has "==> job make after vm/ci"; has "==> job use after vm/ci, make"; has "==> job container after image/ci, make"
+has "make | 42"; has "make | env yes"; has "use | ran-it"; has "use | 1"; has "container | ran-it"
+has "bad | error: sh exited with status 3"; has "off | error: the virtual machine has stopped"; has "error: 2 jobs failed: bad, off"
+
+repo vm-stop
+put vm-stop build.yml <<'Y'
+runs-on: vm
+image: node:alpine
+steps: [{name: a, commands: ['sleep 300']}]
+Y
+push vm-stop
+for _ in $(seq 900); do journalctl --no-pager -o cat SYSTEMD_BUILD=vm-stop:main | grep -qxF '$ sleep 300' && break; sleep 1; done
+log=$(pgrep -a qemu-system || true)
+if [ "$(pgrep -c qemu-system || true)" = 1 ]; then echo "ok   one machine runs"; else bad "wanted one machine"; fi
+systemctl stop build-vm@vm\\x2dstop:main.service
+log=$(journalctl --no-pager -o cat SYSTEMD_BUILD=vm-stop:main)
+has "==> ended: signal"
+log=$(pgrep -a qemu-system || true)
+if [ -z "$log" ]; then echo "ok   no machines left"; else bad "machines left"; fi
+log=$(find /var/tmp -name 'disk.*')
+if [ -z "$log" ]; then echo "ok   no disks left"; else bad "disks left"; fi
 
 # Only the last ten builds of a branch keep theirs
 

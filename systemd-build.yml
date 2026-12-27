@@ -5,3 +5,6 @@ repos: https://git.example.com
 
 # Extra `docker run` arguments for jobs with an image, such as a deploy target.
 # docker_run_args: ["--volume=/var/www:/var/www"]
+
+# Extra QEMU arguments for jobs in virtual machines, which have 2048 MB of memory and up to 4 CPUs.
+# qemu_args: ["-m", "8192", "-smp", "8"]

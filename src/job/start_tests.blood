@@ -17,10 +17,13 @@ priv fn started(text: str, updates: str, repo: Option<str>, branch: Option<str>)
 
 test "starts a unit for each pushed branch" {
     let updates = "0000 a1 refs/heads/main\na1 b2 refs/heads/x/y\nc3 0000 refs/heads/gone\n0000 d4 refs/tags/v1\n"
-    let both: Vec<str> = ["start: app:main false false", "start: app:x/y false false"]
+    let both: Vec<str> = ["start: app:main build@.service false", "start: app:x/y build@.service false"]
     assert started("steps: []", updates, .None, .None)? == both
-    let one: Vec<str> = ["start: org/app:main true false"]
+    let one: Vec<str> = ["start: org/app:main build-docker@.service false"]
     assert started("image: x\nsteps: []", updates, .Some("org/app"), .Some("main"))? == one
     assert started("jobs:\n  - {name: a, image: x, steps: []}", updates, .Some("org/app"), .Some("main"))? == one
+    let vm: Vec<str> = ["start: org/app:main build-vm@.service false"]
+    assert started("runs-on: vm\nimage: x\nsteps: []", updates, .Some("org/app"), .Some("main"))? == vm
+    assert started("jobs:\n  - {name: a, image: x}\n  - {name: b, runs-on: vm}", updates, .Some("org/app"), .Some("main"))? == vm
     assert started("", updates, .None, .None)?.is_empty()
 }

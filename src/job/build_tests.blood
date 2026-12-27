@@ -1,11 +1,14 @@
 namespace systemd_build.job
 
 /// Everything noted while building `app:main` from the build file `text`, and how that failed.
-priv fn built(text: str, move commits: Vec<str>) -> Vec<str> {
+priv fn built(text: str, move commits: Vec<str>) -> Vec<str> { built_in(.Host, text, move commits) }
+
+/// The same in the unit for `place`.
+priv fn built_in(place: Place, text: str, move commits: Vec<str>) -> Vec<str> {
     let lines = std.sync.Shared.new_mutex<Vec<str>>([])
     let taken = std.sync.Mutex.new<u64>(0)
     let file = text.clone()
-    provide { NotesInMemory(lines.share()), FakeGit(move file, move commits, taken), FakeSandbox, FakeArtifacts, FakeRunner, FakeReporter, std.tasks.Tasks.Deterministic } {
+    provide { NotesInMemory(lines.share()), FakeGit(move file, move commits, taken), FakeSandbox(place), FakeArtifacts, FakeRunner, FakeReporter, std.tasks.Tasks.Deterministic } {
         try { build("https://h", systemd_build.spec.Spec { repo: "app", git_ref: "main" }, "i")? } catch {
             systemd_build.Failed { msg } => Notes.note("failed: $msg"),
         }
@@ -45,7 +48,9 @@ test "misses an artifact only if no step was skipped" {
 }
 
 test "leaves a job for the other unit to that unit" {
-    assert built("image: x\nsteps: []", ["c1"]).contains("failed: wrong unit")
+    assert built("image: x\nsteps: []", ["c1"]).contains("failed: this build needs another unit: start it as build-docker@")
+    assert built("runs-on: vm\nsteps: []", ["c1"]).contains("failed: this build needs another unit: start it as build-vm@")
+    assert built_in(.Vm, "image: x\nsteps: []", ["c1"]).contains("failed: this build needs another unit: start it as build-docker@")
     assert built("", ["c1"]).contains("failed: no build.yml")
     assert built("step: []", ["c1"]).contains("failed: build.yml: build file has an unknown key `step`")
 }

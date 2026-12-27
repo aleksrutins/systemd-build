@@ -5,7 +5,7 @@ priv enum Progress { Waiting, Started, Succeeded, Failed, NotRun }
 
 /// Runs `jobs`, each as soon as those it depends on have succeeded. When one fails, the jobs that
 /// need it don't run, but all others still do.
-priv fn run_jobs(jobs: Vec<Job>, spec: systemd_build.spec.Spec, id: str, work: str) needs { Runner, systemd_build.event.Reporter, std.tasks.Tasks } fails { systemd_build.Failed } {
+priv fn run_jobs(jobs: Vec<Job>, spec: systemd_build.spec.Spec, id: str, work: str, place: Place) needs { Runner, systemd_build.event.Reporter, std.tasks.Tasks } fails { systemd_build.Failed } {
     for job in jobs { systemd_build.event.Reporter.report(.Job { name: job.name.clone(), depends: job.depends.clone() }) }
     let progress: Vec<Progress> = []
     // The jobs that can start. There are as many workers as jobs, so none waits for its turn.
@@ -17,7 +17,7 @@ priv fn run_jobs(jobs: Vec<Job>, spec: systemd_build.spec.Spec, id: str, work: s
     let shared = std.sync.Mutex.new<Vec<Progress>>(move progress)
     std.tasks.for_n_unordered(jobs.len(), jobs.len(), |_| {
         while (try ready.recv()) is .Ok(i) {
-            let good = Runner.run(spec, id, work, jobs[i].name, jobs[i].image.is_some())
+            let good = Runner.run(spec, id, work, jobs[i].name, place)
             let (next, dropped, over) = shared.with(|mut progress| settle(jobs, mut progress, i, good))
             for d in dropped { systemd_build.event.Reporter.report(.JobNotRun { name: jobs[d].name.clone() }) }
             for n in next { let _ = ready.send(n) }

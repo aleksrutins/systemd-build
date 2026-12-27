@@ -1,0 +1,79 @@
+namespace systemd_build.vm
+
+/// Seconds a machine gets to start. One whose kernel fails ends at once, so this is only for one that hangs, and long
+/// enough for an emulated processor.
+priv const START_LIMIT: str = "600"
+
+/// Starts a machine from the disk in `disk`, which stays as it is, and waits until it can take commands. `dir` is
+/// made for what belongs to the machine.
+priv fn start(dir: str, disk: str, qemu_args: Vec<str>) needs { std.sys.Process } fails { systemd_build.Failed } {
+    systemd_build.process.exec(["mkdir", dir.clone()], "")?
+    systemd_build.process.exec(["mkfifo", "$dir/control.in", "$dir/control.out", "$dir/data.in", "$dir/data.out"], "")?
+    let arch = systemd_build.process.capture(["uname", "-m"], "")?
+    let cpus = std.num.parse_u64(systemd_build.process.capture(["nproc"], "")?) ?? 1
+    let now = systemd_build.process.capture(["date", "+%s"], "")?
+    let format = if is_file("$disk/disk.qcow2") { "qcow2" } else { "raw" }
+    let argv = machine_args(arch, cpus, now, dir, disk, format, is_file("$disk/initrd"))?
+    for a in qemu_args { argv.push(a.clone()) }
+    try { systemd_build.process.exec(argv, "")? } catch {
+        systemd_build.Failed { msg } => fail systemd_build.Failed { msg: "can't start the virtual machine, which needs QEMU and /dev/kvm: $msg" },
+    }
+    // The agent's first line. It also ends if QEMU does.
+    let ready = try { systemd_build.process.capture(["timeout", START_LIMIT.clone(), "head", "-n", "1", "$dir/control.out"], "")? } catch {
+        systemd_build.Failed { .. } => "",
+    }
+    if ready.is_empty() {
+        let _ = try systemd_build.process.exec(["tail", "-n", "40", "$dir/console"], "")
+        fail systemd_build.Failed { msg: "the virtual machine did not start; above is the end of what its console shows" }
+    }
+}
+
+/// The command line of QEMU, which goes to the background when the machine runs.
+priv fn machine_args(arch: str, cpus: u64, now: str, dir: str, disk: str, format: str, initrd: bool) -> Vec<str> fails { systemd_build.Failed } {
+    let (machine, console) = match arch {
+        "x86_64" => ("q35", "ttyS0"),
+        "aarch64" => ("virt,gic-version=host", "ttyAMA0"),
+        _ => fail systemd_build.Failed { msg: "there are no virtual machines for $arch" },
+    }
+    let argv: Vec<str> = [
+        "qemu-system-$arch", "-machine", machine.clone(), "-accel", "kvm", "-cpu", "host", "-smp", "${std.num.min(cpus, 4)}", "-m", "2048",
+        "-nodefaults", "-no-reboot", "-display", "none", "-daemonize", "-pidfile", "$dir/pid",
+        "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=",
+        // On arm64 the machine doesn't read its hardware clock, so it is told the time.
+        "-kernel", "$disk/vmlinuz", "-append",
+        "root=/dev/vda rw console=$console quiet panic=-1 selinux=0 init=/usr/lib/systemd-build/init systemd.unit=multi-user.target systemd.getty_auto=no systemd.clock_usec=${now}000000",
+        // Changes go to a temporary file.
+        "-drive", "file=$disk/disk.$format,format=$format,if=none,id=root,snapshot=on", "-device", "virtio-blk-pci,drive=root",
+        "-serial", "file:$dir/console", "-device", "virtio-serial-pci",
+    ]
+    for port in ["control", "data"] {
+        for a in ["-chardev", "pipe,id=$port,path=$dir/$port", "-device", "virtserialport,chardev=$port,name=systemd-build.$port"] { argv.push(a.clone()) }
+    }
+    if initrd { for a in ["-initrd", "$disk/initrd"] { argv.push(a.clone()) } }
+    argv
+}
+
+/// Ends the machine of `dir`, if it runs. Nothing on it is kept, so it isn't shut down.
+priv fn stop(dir: str) needs { std.sys.Process, std.sys.Stdio } {
+    // Its disk is still open until it is gone.
+    let script = "[ -f \"$$1/pid\" ] || exit 0; read -r pid <\"$$1/pid\"; kill -9 \"$$pid\" 2>/dev/null || exit 0; while kill -0 \"$$pid\" 2>/dev/null; do sleep 0.1; done"
+    try { systemd_build.process.exec(["timeout", "10", "sh", "-c", script, "sh", dir.clone()], "")? } catch {
+        systemd_build.Failed { msg } => std.sys.Stdio.eprintln("a virtual machine may be left behind: $msg"),
+    }
+}
+
+/// Fails if the machine of `dir` has ended: its pipes would wait for it forever.
+priv fn check_runs(dir: str) needs { std.sys.Process } fails { systemd_build.Failed } {
+    try { systemd_build.process.exec(["sh", "-c", "read -r pid <\"$$1/pid\" && kill -0 \"$$pid\" 2>/dev/null", "sh", dir.clone()], "")? } catch {
+        systemd_build.Failed { .. } => fail systemd_build.Failed { msg: GONE },
+    }
+}
+
+priv const GONE: str = "the virtual machine has stopped"
+
+priv fn is_file(path: str) -> bool needs { std.sys.Process } {
+    try {
+        systemd_build.process.exec(["test", "-f", path.clone()], "")?
+        true
+    } catch { systemd_build.Failed { .. } => false }
+}

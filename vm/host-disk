@@ -1,0 +1,62 @@
+#!/bin/sh
+# Makes the disk $1/disk.raw of a virtual machine that is a copy of this machine, and puts its kernel
+# next to it. Runs without privileges, so what a build may not read here doesn't get into the copy.
+set -eu
+out=$1
+here=$(cd "$(dirname "$0")" && pwd)
+kernel=/run/systemd-build
+if ! [ -f "$kernel/vmlinuz" ]; then
+    echo "a copy of this machine needs its kernel, which build-vm@ should have put in $kernel:" >&2
+    cat "$kernel/problem" >&2 || true
+    exit 1
+fi
+for tool in mke2fs debugfs; do
+    command -v "$tool" >/dev/null || { echo "$tool is missing here: install e2fsprogs" >&2; exit 1; }
+done
+mkdir -p "$out/root"
+cp "$kernel/vmlinuz" "$out/"
+if [ -f "$kernel/initrd" ]; then cp "$kernel/initrd" "$out/"; fi
+
+# The system and its package database, not the data and services on it.
+cd /
+set --
+for path in bin sbin lib lib32 lib64 libx32 usr etc opt var/lib/dpkg var/lib/rpm var/lib/pacman; do
+    if [ -e "$path" ] || [ -L "$path" ]; then set -- "$@" "$path"; fi
+done
+# Names with a quote or a line end would break the commands for debugfs below.
+find "$@" -path 'usr/lib/modules/*' -prune \
+    -o \( ! -type l ! -readable -o -type d ! -executable -o -name '*["
+]*' \) -prune \
+    -o \( -type f -o -type d -o -type l \) -print0 >"$out/files" 2>/dev/null || true
+if [ -d "usr/lib/modules/$(uname -r)" ]; then
+    find "usr/lib/modules/$(uname -r)" \( -type f -o -type d -o -type l \) -readable -print0 >>"$out/files" 2>/dev/null || true
+fi
+# tar says 1 if a file changed meanwhile. The modes are set below: special ones are refused here.
+{ tar -cf - --null --no-recursion --files-from="$out/files" --mode=u+rwX,ug-s,o-t --warning=no-file-changed --warning=no-file-ignored || [ $? = 1 ]; } |
+    tar -xf - -C "$out/root" --no-same-owner --delay-directory-restore
+
+# The copy has none of this machine's disks and network, and starts none of its services by itself.
+cd "$out/root/etc"
+rm -rf fstab crypttab netplan network/interfaces network/interfaces.d systemd/network rc?.d cron.* \
+    systemd/system/*.wants systemd/system/*.requires systemd/system/*.upholds
+sh "$here/guest/install" "$out/root"
+# Without one, programs that check an account refuse. No password works.
+awk -F: '{ print $1 ":*:19000:0:99999:7:::" }' passwd >shadow
+chmod 600 shadow
+
+cd "$out"
+size=$(($(du -sm root | cut -f1) + 12288))
+mke2fs -q -t ext4 -d root disk.raw "${size}M"
+# All files are ours up to here. First give them to root, then to whom they belong on this machine.
+find root -mindepth 1 -printf 'sif "/%P" uid 0\nsif "/%P" gid 0\n' >edits
+(
+    cd /
+    xargs -0 sh -c 'exec find "$@" -maxdepth 0 \( ! -uid 0 -printf "sif \"/%p\" uid %U\n" , ! -gid 0 -printf "sif \"/%p\" gid %G\n" , -type d -printf "sif \"/%p\" mode 04%04m\n" , -type f -printf "sif \"/%p\" mode 010%04m\n" \)' sh
+) <files >>edits
+# It complains about the files that were removed above, so its result is checked instead.
+debugfs -w -f edits disk.raw >/dev/null 2>&1 || true
+if ! debugfs -R 'stat /etc/passwd' disk.raw 2>/dev/null | grep -q 'User: *0 '; then
+    echo "debugfs could not set the owners of the files in the copy" >&2
+    exit 1
+fi
+rm -rf root files edits

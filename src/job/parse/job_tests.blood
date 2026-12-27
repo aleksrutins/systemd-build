@@ -32,6 +32,14 @@ test "reads each form of image" {
     assert single("image:\nsteps: []")?.image is .None
 }
 
+test "reads where a job runs" {
+    let job = single("runs-on: vm\nsteps: []")?
+    assert job.vm && job.image is .None && job.place() == .Vm
+    assert single("runs-on: vm\nimage: x\nsteps: []")?.place() == .Vm && single("image: x\nsteps: []")?.place() == .Docker && single("steps: []")?.place() == .Host
+    assert error_of("runs-on: docker\nsteps: []") == "`runs-on` can only be `vm`, not `docker`"
+    assert error_of("runs-on: vm\njobs: []") == "`runs-on` can't be next to `jobs`: put it in a job"
+}
+
 test "follows YAML aliases" {
     let job = single("steps:\n  - name: a\n    commands: &c [one, two]\n  - name: b\n    commands: *c\n")?
     assert job.steps[1].commands[1] == "two"

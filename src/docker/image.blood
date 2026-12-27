@@ -1,7 +1,7 @@
 namespace systemd_build.docker
 
 /// What to give `docker run` for `image`, which is built first if it has to be.
-priv fn prepare_image(image: systemd_build.job.Image, checkout: systemd_build.job.Checkout) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+pub fn prepare_image(image: systemd_build.job.Image, checkout: systemd_build.job.Checkout) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
     match image {
         .Named { name } => name.clone(),
         .Build { context } => {

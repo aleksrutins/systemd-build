@@ -1,0 +1,33 @@
+namespace systemd_build.vm
+
+/// Makes the directory `dir` with a machine's disk, `disk.raw` or `disk.qcow2`, the kernel `vmlinuz` to start it with
+/// and, if that needs one, an `initrd`.
+priv fn make_disk(spec: systemd_build.spec.Spec, image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout, dir: str) needs { std.sys.Process } fails { systemd_build.Failed } {
+    let files = files_dir()?
+    systemd_build.process.exec(["mkdir", dir.clone()], "")?
+    let .Some(wanted) = image else {
+        systemd_build.process.exec(["sh", "$files/host-disk", dir.clone()], "")?
+        return
+    }
+    let from = systemd_build.docker.prepare_image(wanted, checkout)?
+    if !(wanted is .Named { .. }) {
+        // A Dockerfile can't name an image by its ID. Each branch uses the same tags again, so old images don't pile up with one.
+        let tag = "systemd-build-vm:${tag_of("${spec.text()} ${wanted.name()}")?}"
+        systemd_build.process.exec(["docker", "tag", from, tag.clone()], "")?
+        from = tag
+    }
+    systemd_build.process.exec(["docker", "build", "--output", "type=local,dest=$dir", "--build-arg", "IMAGE=$from", files], "")?
+}
+
+/// `text` as something that can be the tag of an image.
+priv fn tag_of(text: str) -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    systemd_build.process.capture(["sh", "-c", "printf %s \"$$1\" | sha256sum | cut -c1-32", "sh", text.clone()], "")?
+}
+
+/// Where the files from `vm/` are installed: `share/systemd-build/vm`, next to the `bin` this program is in.
+priv fn files_dir() -> str needs { std.sys.Process } fails { systemd_build.Failed } {
+    let program = try { std.sys.Process.self_path()? } catch {
+        std.sys.IoError { kind, .. } => fail systemd_build.Failed { msg: "can't tell where systemd-build is installed: $kind" },
+    }
+    std.path.join(std.path.parent(std.path.parent(program) ?? "/") ?? "/", "share/systemd-build/vm")
+}

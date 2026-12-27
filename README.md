@@ -4,13 +4,15 @@ Builds Git repositories as systemd units. It replaces [`cid`](https://git.farthe
 
 - A job without an `image` runs as `build@REPO:REF.service`, under a dynamic user in the `systemd-build-users` group.
 - A job with an `image` runs in Docker, driven by `build-docker@REPO:REF.service`.
+- A job with `runs-on: vm` runs in a virtual machine, driven by `build-vm@REPO:REF.service`.
 
 ## Build file
 
-`build.yml` (or `build.json`) in the root of the repository. It is `cid`'s format plus `image`:
+`build.yml` (or `build.json`) in the root of the repository. It is `cid`'s format plus `image` and `runs-on`:
 
 ```yaml
 image: node:alpine        # optional
+runs-on: vm               # optional, run in a virtual machine
 sources:                  # other repositories to clone alongside this one
   - https://git.example.com/app.git
 steps:
@@ -40,6 +42,17 @@ The repository being built is always checked out at the pushed branch, in a dire
 With an image, all steps share one container and run as root in it. The workspace is copied in, not mounted, so nothing reaches the host unless you add a volume (see `docker_run_args`).
 
 `artifacts` are paths relative to the workspace, each to one file; `tar` a directory first. There are no patterns. A missing file fails the build, unless a step was skipped for its branch. They go to `/var/lib/systemd-build/artifacts`, where the last 10 builds of each branch keep theirs.
+
+### Virtual machines
+
+With `runs-on: vm`, a job gets a virtual machine of its own and runs as root in it. Such a job can do what a container can't, such as start services, run Docker or load kernel modules.
+
+- **With an `image`**, the machine is made from that Docker image, in any of the forms above. Its `ENV` applies, but not its `ENTRYPOINT` or `CMD`. If the image has systemd, the machine boots it, and steps start when `multi-user.target` is reached. If it has a kernel in `/boot` (`vmlinuz-VERSION`, and `initrd.img-VERSION` if needed), the machine uses that, or else Ubuntu's.
+- **Without one**, the machine is a copy of the build machine: `/usr`, `/etc`, `/opt` and the package database, with the running kernel. It has only what every user can read, so no private keys or passwords. The services enabled on the build machine don't start in the copy, but a step can start them.
+
+The machine's disk is made before the steps, or in a parallel build by an extra job named after its source, such as `vm/host` or `vm/node-alpine`. All jobs with the same source share it, and each starts from a fresh copy. Disks are deleted at the end of the build and never reused, but Docker caches the steps that make one from an image.
+
+A machine has 2048 MB of memory, up to 4 CPUs and 12 GB of free disk space. For more memory or CPUs, set `qemu_args: ["-m", "8192", "-smp", "8"]` in `/etc/systemd-build.yml`. It can reach the network, but nothing can connect to it.
 
 ### Parallel jobs
 
@@ -73,7 +86,7 @@ A job takes everything a build file without `jobs` does, plus `name`, `dir` and 
 
 - **Workspaces:** each job has its own, with the same commit. It starts with the artifacts of the jobs in its `depends`, at the paths they had there. Nothing else is shared.
 - **Failures:** jobs that depend on a failed job don't run. All others still do, and then the build fails. Each job that succeeds keeps its artifacts.
-- **Images:** either every job has an `image`, or none does, because only `build-docker@` may use Docker.
+- **Images:** either every job has an `image` or `runs-on: vm`, or none does. The other units may use Docker, which amounts to root, so no job may run directly in them.
 - **Shared images:** when several jobs `build` their image from the same place, it is built once, by an extra job that they all depend on. It is named after that place, such as `image/ci` for `./ci`, and starts right away. This leaves out paths with `..`, which can lead to a job's own `sources`.
 - **Names** start with a letter or digit, and have only those and `.`, `_`, `-`, `/`.
 
@@ -81,7 +94,7 @@ All jobs run in the build's one unit, so its limits hold for them together. Ther
 
 ## Install
 
-Needs systemd, Git and polkit, plus Docker for jobs with an image. Download the archive for your machine, `amd64` or `arm64`, from [Releases](https://github.com/aleksrutins/systemd-build/releases). It needs glibc 2.34 or newer. Unpack it and run the installer in it:
+Needs systemd, Git and polkit, plus Docker for jobs with an image. Jobs in virtual machines need `/dev/kvm`, QEMU (`qemu-system-x86` or `qemu-system-arm` on Debian and Ubuntu) and, for a copy of the build machine, `e2fsprogs`. Download the archive for your machine, `amd64` or `arm64`, from [Releases](https://github.com/aleksrutins/systemd-build/releases). It needs glibc 2.34 or newer. Unpack it and run the installer in it:
 
 ```sh
 tar -xzf systemd-build-*-linux-amd64.tar.gz
@@ -170,17 +183,18 @@ sudo systemctl stop build@app:main        # cancel
 ## Behaviour to know about
 
 - **Pushes during a build:** a branch has one build at a time. If it moves meanwhile, the newest commit is built next and any in between are skipped. A push in the instant between that last check and the unit exiting can be missed; `submit` it.
-- **Limits:** builds time out after an hour (`TimeoutStartSec=`). `MemoryMax=` and similar settings in a drop-in cover `build@`, but not containers, which Docker runs outside the unit. Use `docker_run_args` for those.
+- **Limits:** builds time out after an hour (`TimeoutStartSec=`). `MemoryMax=` and similar settings in a drop-in cover `build@` and virtual machines, but not containers, which Docker runs outside the unit. Use `docker_run_args` for those.
 - **History:** the web frontend reads builds from the journal, so it goes back as far as the journal does (`SystemMaxUse=` in `journald.conf`). Builds from before it was installed are not shown.
 - **Secrets:** everyone who can open the web frontend sees what builds print, including the commands themselves.
-- **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. They can also change each other's artifacts, and any build can misreport its own result in the web frontend. Only build code you trust.
+- **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. They can also change each other's artifacts, and any build can misreport its own result in the web frontend. Builds in `build-vm@` share the user `systemd-build-vm`, which may use Docker, but their commands run only in the machines and containers. Only build code you trust.
 
 ## Source layout
 
 Each directory in `src` is a namespace, such as `systemd_build.job`:
 
 - `job` reads build files and runs builds. What it needs from outside is declared as services in `job/service`.
-- `git`, `host`, `docker`, `artifact`, `worker` and `systemd/cli` provide those services. `worker` runs the jobs of a parallel build, as child processes.
+- `git`, `host`, `docker`, `vm`, `artifact`, `worker` and `systemd/cli` provide those services. `worker` runs the jobs of a parallel build, as child processes.
+- `vm` runs QEMU. The top-level directory `vm` has the scripts that make disks, and in `vm/guest` what runs inside a machine.
 - `event` is what happens during a build, and `history` puts builds back together from it. Only `systemd/journal` knows how events are written in the journal.
 - `web` serves the frontend, and `web/page` is its HTML.
 - `cli` parses the command line and picks where a job runs. `live.blood` lists the other real implementations; tests provide fakes instead.
@@ -188,7 +202,7 @@ Each directory in `src` is a namespace, such as `systemd_build.job`:
 
 ## Tests
 
-`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. `test/e2e-vm.sh` runs it in one: a virtual machine that comes with the image in `build-image`. CI runs both on x86-64 and arm64, and installs from the archives it builds.
+`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. `test/e2e-vm.sh` runs it in one: a virtual machine that comes with the image in `build-image`. It needs QEMU. Without KVM, as in CI on arm64, it emulates its virtual machines, which is slow and doesn't test KVM itself. CI runs both on x86-64 and arm64, and installs from the archives it builds.
 
 ## Releases
 

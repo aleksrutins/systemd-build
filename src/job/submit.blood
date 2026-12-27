@@ -3,5 +3,5 @@ namespace systemd_build.job
 /// Starts the right unit for `spec`, which is under `repos`.
 pub fn submit(repos: str, spec: systemd_build.spec.Spec, wait: bool) needs { Git, Units } fails { systemd_build.Failed } {
     let .Some(plan) = load_remote(repos, repo_url(repos, spec), spec.git_ref)? else { fail systemd_build.Failed { msg: "${spec.text()} has no build.yml" } }
-    Units.start(spec, plan.image() is .Some(_), wait)?
+    Units.start(spec, plan.place(), wait)?
 }

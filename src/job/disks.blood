@@ -1,0 +1,45 @@
+namespace systemd_build.job
+
+/// `jobs`, but the disk of each virtual machine is made by a job of its own, once for all jobs that want
+/// the same. It goes in front of the first of them. Each of them starts from the disk as it was made.
+/// Like `share_images`, this always gives the same answer.
+priv fn share_disks(jobs: Vec<Job>, work: str) -> Vec<Job> {
+    let names: Vec<str> = []
+    for job in jobs { names.push(job.name.clone()) }
+    // What the disks so far are made from, and the job for each.
+    let made: Vec<str> = []
+    let makers: Vec<str> = []
+    let out: Vec<Job> = []
+    for job in jobs {
+        if !job.vm {
+            out.push(job.clone())
+            continue
+        }
+        let from = disk_source(job)
+        let maker = ""
+        for i in 0..made.len() { if made[i] == from { maker = makers[i].clone() } }
+        if maker.is_empty() {
+            maker = image_job_name("vm", if job.image is .Some(image) { image.name() } else { "host" }, names)
+            names.push(maker.clone())
+            made.push(from)
+            makers.push(maker.clone())
+            // The image can be in one of the job's `sources`.
+            let sources: Vec<str> = if job.image is .Some(.Build { .. }) && shared_context(job) is .None { job.sources.clone() } else { [] }
+            out.push(Job {
+                name: maker.clone(), image: job.image.clone(), sources, steps: [], artifacts: [], depends: [],
+                vm: true, disk: .None, output: .Some(.Disk { dir: output_path(work, maker) }),
+            })
+        }
+        let depends: Vec<str> = [maker.clone()]
+        for need in job.depends { depends.push(need.clone()) }
+        out.push(Job { disk: .Some(output_path(work, maker)), depends, ..job.clone() })
+    }
+    out
+}
+
+/// What the disk of `job` is made from, written the same way only if one disk will do.
+priv fn disk_source(job: Job) -> str {
+    let .Some(image) = job.image else { return "host" }
+    if !(image is .Build { .. }) { return "image ${image.name()}" }
+    if shared_context(job) is .Some(context) { "build $context" } else { "job ${job.name}" }
+}

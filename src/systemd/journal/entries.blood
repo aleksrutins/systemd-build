@@ -14,7 +14,7 @@ pub fn parse_entries(json: [u8]) -> Vec<systemd_build.history.Entry> {
 priv fn parse_entry(doc: std.json.Cursor) -> Option<systemd_build.history.Entry> fails { std.json.Bad } {
     let unit = text_field(doc, "_SYSTEMD_UNIT")?
     // Anyone can log as "systemd-build", but only systemd sets fields that start with "_".
-    if !unit.starts_with("build@") && !unit.starts_with("build-docker@") { return .None }
+    if !unit.starts_with("build@") && !unit.starts_with("build-docker@") && !unit.starts_with("build-vm@") { return .None }
     let notice = (std.num.parse_u64(text_field(doc, "PRIORITY")?) ?? 6) < 6
     let text = plain(text_field(doc, "MESSAGE")?)
     let (job, said) = unlabel(text)

@@ -1,11 +1,11 @@
-/// The build file: `cid`'s `BuildJob` schema plus an optional `image`, or a list of such jobs.
+/// The build file: `cid`'s `BuildJob` schema plus an optional `image` and `runs-on`, or a list of such jobs.
 namespace systemd_build.job
 
-priv fn job_keys() -> Vec<str> { ["image", "sources", "steps", "artifacts"] }
+priv fn job_keys() -> Vec<str> { ["runs-on", "image", "sources", "steps", "artifacts"] }
 
 pub fn parse(text: str) -> Plan fails { systemd_build.Failed } {
     let doc = systemd_build.document.parse(text)?
-    let root = systemd_build.document.root_map(doc, "build file", ["image", "sources", "steps", "artifacts", "jobs"])?
+    let root = systemd_build.document.root_map(doc, "build file", ["runs-on", "image", "sources", "steps", "artifacts", "jobs"])?
     if doc.get(root, "jobs") is .None { return .Single { job: parse_job(doc, root, "", "", [])? } }
     for key in job_keys() {
         if doc.get(root, key) is .Some(_) { fail systemd_build.Failed { msg: "`$key` can't be next to `jobs`: put it in a job" } }
@@ -19,8 +19,15 @@ priv fn parse_job(doc: yaml.Doc, id: yaml.NodeId, name: str, dir: str, depends: 
     for path in parse_artifacts(doc, id)? { artifacts.push(under(dir, path)) }
     Job {
         name: name.clone(), image: parse_image(doc, id)?, sources: systemd_build.document.strings(doc, id, "sources")?,
-        steps: parse_steps(doc, id, dir)?, artifacts, depends: depends.clone(), image_id: .None,
+        steps: parse_steps(doc, id, dir)?, artifacts, depends: depends.clone(), vm: parse_runs_on(doc, id)?, disk: .None, output: .None,
     }
+}
+
+/// Whether the job runs in a virtual machine.
+priv fn parse_runs_on(doc: yaml.Doc, id: yaml.NodeId) -> bool fails { systemd_build.Failed } {
+    let .Some(place) = systemd_build.document.opt_str(doc, id, "runs-on")? else { return false }
+    if place != "vm" { fail systemd_build.Failed { msg: "`runs-on` can only be `vm`, not `$place`" } }
+    true
 }
 
 priv fn parse_steps(doc: yaml.Doc, job: yaml.NodeId, base: str) -> Vec<Step> fails { systemd_build.Failed } {

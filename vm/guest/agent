@@ -1,0 +1,55 @@
+#!/bin/sh
+# Runs in the virtual machine and does what systemd-build asks, one script at a time. src/vm/talk.blood
+# is the other side. A request is a line with an ID and a size, then a script of that size. All output
+# goes back the same way; after it come a byte 036, the ID, and the script's exit status.
+# Scripts can use descriptor 4 for data, and get the PATH that is meant for the job's commands as $1.
+job_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+if [ -f /usr/lib/systemd-build/env ]; then # what the Docker image sets
+    . /usr/lib/systemd-build/env
+    job_path=$PATH
+fi
+PATH=$job_path:/usr/lib/systemd-build/bin
+export PATH
+
+# The ports can take a moment to appear, if their driver is a module.
+control="" data=""
+while [ -z "$control" ] || [ -z "$data" ]; do
+    for port in /sys/class/virtio-ports/*; do
+        [ -e "$port/name" ] && [ -c "/dev/${port##*/}" ] || continue
+        case $(cat "$port/name") in
+            systemd-build.control) control=/dev/${port##*/} ;;
+            systemd-build.data) data=/dev/${port##*/} ;;
+        esac
+    done
+    [ -n "$data" ] || sleep 1
+done
+
+ip link set lo up
+# Unless the image has set up the network itself. These are the addresses QEMU expects.
+if ! grep -q '^[^	]*	00000000	' /proc/net/route; then
+    for path in /sys/class/net/*; do
+        name=${path##*/}
+        [ -e "$path/device" ] || continue
+        ip address add 10.0.2.15/24 dev "$name"
+        ip link set "$name" up
+        ip route add default via 10.0.2.2
+        break
+    done
+fi
+
+# A port can be opened only once, but commands do open /dev/stdout. So they write to a pipe.
+dir=/run/systemd-build
+mkdir -p "$dir"
+mkfifo "$dir/out"
+exec 3<>"$control" 4<>"$data" 5<>"$dir/out"
+cat <&5 >&3 4<&- &
+
+cd /
+printf '\036ready 0\n' >&5
+while read -r id size <&3; do
+    # Byte by byte, so it takes nothing that comes after the script.
+    dd bs=1 count="$size" <&3 >"$dir/script" 2>/dev/null
+    /bin/sh "$dir/script" "$job_path" </dev/null >&5 2>&1 3<&-
+    printf '\036%s %s\n' "$id" "$?" >&5
+done

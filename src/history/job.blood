@@ -11,7 +11,7 @@ priv fn add_job(mut b: Build, name: str, depends: Vec<str>, at: i64) {
 priv fn new_run(b: Build, at: i64) -> Build {
     Build {
         id: b.id.clone(), invocation: b.invocation.clone(), spec: b.spec.clone(), unit: b.unit.clone(), boot: b.boot.clone(),
-        image: "", commit: b.commit.clone(), subject: b.subject.clone(), state: .Running, start: at, end: at,
+        image: "", vm: false, commit: b.commit.clone(), subject: b.subject.clone(), state: .Running, start: at, end: at,
         phases: [Phase { name: "Workspace", start: at, end: at, state: .Running, is_step: false }], jobs: [],
         current: 0, command: "", error: "", artifacts: 0,
     }

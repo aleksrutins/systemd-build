@@ -1,0 +1,44 @@
+#!/bin/sh
+# Copies this machine's running kernel to where a build can read it, for virtual machines that are a
+# copy of this machine. build-vm@ runs this first, as root. Once per boot is enough.
+set -eu
+out=/run/systemd-build
+version=$(uname -r)
+if [ -f "$out/vmlinuz" ]; then exit 0; fi
+mkdir -p "$out"
+# In the build's log this would be before its first line. host-disk shows it when it matters.
+exec 2>"$out/problem"
+for kernel in "/boot/vmlinuz-$version" "/usr/lib/modules/$version/vmlinuz" ""; do
+    if [ -f "$kernel" ]; then break; fi
+done
+if [ -z "$kernel" ]; then
+    echo "found no file with the kernel $version, which this machine runs" >&2
+    exit 1
+fi
+
+tmp=$(mktemp -d "$out.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+# If a driver for the disk is a module, it has to come from an initrd that is not made for this
+# machine's own disks.
+builtin=yes
+for option in VIRTIO_PCI VIRTIO_BLK EXT4_FS; do
+    grep -qsx "CONFIG_$option=y" "/boot/config-$version" "/usr/lib/modules/$version/config" || builtin=no
+done
+if [ $builtin = no ]; then
+    if command -v mkinitramfs >/dev/null; then
+        cp -r /etc/initramfs-tools "$tmp/conf"
+        mkdir -p "$tmp/conf/conf.d"
+        echo MODULES=most >"$tmp/conf/conf.d/zz-systemd-build"
+        mkinitramfs -d "$tmp/conf" -o "$tmp/initrd" "$version" >/dev/null
+    elif command -v dracut >/dev/null; then
+        dracut --quiet --force --no-hostonly --add-drivers 'virtio_pci virtio_blk ext4' "$tmp/initrd" "$version"
+    else
+        echo "the kernel $version needs an initrd to run in a virtual machine, and there is no mkinitramfs or dracut" >&2
+        exit 1
+    fi
+    install -m644 "$tmp/initrd" "$out/initrd"
+fi
+# Last, and all at once: it says that the rest is here.
+install -m644 "$kernel" "$tmp/vmlinuz"
+rm -f "$out/problem"
+mv "$tmp/vmlinuz" "$out/vmlinuz"

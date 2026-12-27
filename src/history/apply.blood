@@ -16,6 +16,11 @@ priv fn apply(mut b: Build, e: Entry) -> u64 {
             b.image = name.clone()
             open_phase(mut b, "Image", e.at, false)
         },
+        .Machine { image } => {
+            b.image = image.clone()
+            b.vm = true
+            open_phase(mut b, "Image", e.at, false)
+        },
         .Step { name } => {
             open_phase(mut b, name, e.at, true)
             b.command = ""

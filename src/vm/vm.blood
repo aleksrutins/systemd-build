@@ -1,0 +1,60 @@
+/// Running a job in a virtual machine of its own, with QEMU.
+namespace systemd_build.vm
+
+/// Takes the jobs that run in a virtual machine, and leaves all others to the `Sandbox` below it. `qemu_args` are
+/// extra arguments for QEMU.
+pub layer Vm(qemu_args: view Vec<str>): systemd_build.job.Sandbox needs { systemd_build.job.Sandbox, std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    fn place() -> systemd_build.job.Place { .Vm }
+
+    fn build_image(image: systemd_build.job.Image, checkout: systemd_build.job.Checkout, id_file: str) fails { systemd_build.Failed } {
+        systemd_build.job.Sandbox.build_image(image, checkout, id_file)?
+    }
+
+    fn build_disk(spec: systemd_build.spec.Spec, image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout, dir: str) fails { systemd_build.Failed } {
+        make_disk(spec, image, checkout, dir)?
+    }
+
+    fn delete_disk(dir: str) { systemd_build.process.remove(dir) }
+
+    fn open(spec: systemd_build.spec.Spec, job: systemd_build.job.Job, checkout: systemd_build.job.Checkout, clones: Vec<str>) -> systemd_build.job.Room fails { systemd_build.Failed } {
+        if !job.vm { return systemd_build.job.Sandbox.open(spec, job, checkout, clones)? }
+        let disk = job.disk ?? own_disk(checkout)
+        if job.disk is .None { make_disk(spec, job.image, checkout, disk)? }
+        let room = systemd_build.job.Room { id: machine_dir(checkout), root: WORKSPACE, vm: true }
+        start(room.id, disk, qemu_args)?
+        send_workspace(room.id, checkout.work)?
+        room
+    }
+
+    fn exec(room: systemd_build.job.Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
+        if !room.vm { return systemd_build.job.Sandbox.exec(room, shell, dir, command)? }
+        let status = ask(room.id, command_script(shell, dir, command))?
+        if status != "0" { fail systemd_build.Failed { msg: "$shell exited with status $status" } }
+    }
+
+    fn copy_in(room: systemd_build.job.Room, from: str, to: str) fails { systemd_build.Failed } {
+        if !room.vm { return systemd_build.job.Sandbox.copy_in(room, from, to)? }
+        send_file(room.id, from, to)?
+    }
+
+    fn copy_out(room: systemd_build.job.Room, from: str, to: str) fails { systemd_build.Failed } {
+        if !room.vm { return systemd_build.job.Sandbox.copy_out(room, from, to)? }
+        fetch_file(room.id, from, to)?
+    }
+
+    fn close(spec: systemd_build.spec.Spec, job: systemd_build.job.Job, checkout: systemd_build.job.Checkout) {
+        if !job.vm { return systemd_build.job.Sandbox.close(spec, job, checkout) }
+        stop(machine_dir(checkout))
+        systemd_build.process.remove(machine_dir(checkout))
+        if job.disk is .None { systemd_build.process.remove(own_disk(checkout)) }
+    }
+}
+
+/// The job's workspace in its machine.
+priv const WORKSPACE: str = "/workspace"
+
+/// What belongs to a running machine: its pipes, its console's output and QEMU's process ID.
+priv fn machine_dir(checkout: systemd_build.job.Checkout) -> str { "${checkout.work}.machine" }
+
+/// The disk of a job that makes its own.
+priv fn own_disk(checkout: systemd_build.job.Checkout) -> str { "${checkout.work}.disk" }

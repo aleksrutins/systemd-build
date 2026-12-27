@@ -1,0 +1,32 @@
+#!/bin/sh
+# Runs in vm/Dockerfile: turns the root directory $1 of an image into $2/disk.qcow2, with the kernel to
+# start it. That is the image's own if it has one in /boot, or else the one installed here.
+set -eu
+root=$1 out=$2
+mkdir -p "$out"
+
+newest() { ls "$1"/vmlinuz-* 2>/dev/null | sort -V | tail -n 1; }
+kernel=$(newest "$root/boot")
+if [ -z "$kernel" ]; then
+    kernel=$(newest /boot)
+    mkdir -p "$root/lib/modules"
+    cp -a /lib/modules/. "$root/lib/modules/"
+fi
+cp "$kernel" "$out/vmlinuz"
+initrd=${kernel%/*}/initrd.img-${kernel##*/vmlinuz-}
+if [ -f "$initrd" ]; then cp "$initrd" "$out/initrd"; fi
+rm -rf "$root"/boot/*
+
+sh "$(dirname "$0")/guest/install" "$root"
+sed '/^export \(PWD\|OLDPWD\|HOSTNAME\|SHLVL\)\(=\|$\)/d' "$root/.systemd-build-env" >"$root/usr/lib/systemd-build/env"
+rm "$root/.systemd-build-env"
+# For what the image lacks. The agent looks here last, and the job's commands don't.
+cp /bin/busybox "$root/usr/lib/systemd-build/bin/busybox"
+for tool in $(/bin/busybox --list); do
+    [ "$tool" = busybox ] || ln -s busybox "$root/usr/lib/systemd-build/bin/$tool"
+done
+
+size=$(($(du -sm "$root" | cut -f1) + 12288))
+mke2fs -q -t ext4 -d "$root" "$out/disk.raw" "${size}M"
+qemu-img convert -O qcow2 "$out/disk.raw" "$out/disk.qcow2"
+rm "$out/disk.raw"

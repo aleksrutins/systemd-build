@@ -16,6 +16,8 @@ pub enum Event {
     Preparing,
     Source { url: str },
     Image { name: str },
+    /// A virtual machine, made from this image, or from the build machine itself if that is `""`.
+    Machine { image: str },
     Step { name: str },
     StepSkipped { name: str, only: str },
     StepNotRun { name: str },

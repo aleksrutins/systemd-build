@@ -1,0 +1,39 @@
+# Builds a repository whose build.yml has a job with `runs-on: vm`: build-vm@REPO:REF.service
+# Those jobs run in virtual machines, and the others in containers. This unit clones, makes the disks, drives
+# QEMU and Docker, and carries the logs.
+[Unit]
+Description=Virtual machine build of %I
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+# Only root can read the kernel on some systems. A machine made from an image does without, so this may fail.
+ExecStartPre=-+/usr/local/share/systemd-build/vm/kernel
+ExecStart=:/usr/local/bin/systemd-build run-vm -- %I
+# These run however the build ended, including a timeout or `systemctl stop`.
+ExecStopPost=:/bin/sh -c 'if command -v docker >/dev/null; then exec /usr/local/bin/systemd-build cleanup -- "$0"; fi' %I
+ExecStopPost=:/usr/local/bin/systemd-build log-end
+SyslogIdentifier=systemd-build
+# The web frontend follows a build by its log, so none of it may be dropped.
+# Zero should turn the limit off, but systemd 255 then applies the default one.
+LogRateLimitIntervalSec=1s
+LogRateLimitBurst=10000000
+LogExtraFields=SYSTEMD_BUILD=%I
+TimeoutStartSec=1h
+
+# Commands run in the machines, not here, so this needs no dynamic user. With one, newer versions of systemd keep
+# /var/tmp in memory, where the disks don't fit. This way it is on disk and still private to the build,
+# and systemd deletes it afterwards, disks and all.
+# The user is in the groups kvm and docker. Access to the Docker socket amounts to root.
+User=systemd-build-vm
+Group=systemd-build-users
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+NoNewPrivileges=yes
+UMask=0002
+ReadWritePaths=/var/lib/systemd-build/artifacts
+WorkingDirectory=/var/tmp
+Environment=HOME=/var/tmp

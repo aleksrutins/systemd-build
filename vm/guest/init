@@ -1,0 +1,24 @@
+#!/bin/sh
+# The first process in the virtual machine. systemd takes over if the image has it; otherwise this
+# prepares the little that commands expect, and the agent runs alone.
+for systemd in /usr/lib/systemd/systemd /lib/systemd/systemd; do
+    [ -x "$systemd" ] && exec "$systemd"
+done
+PATH=${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}:/usr/lib/systemd-build/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mountpoint -q /dev || mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t tmpfs -o mode=755 tmpfs /run
+[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
+[ -e /dev/stdin ] || ln -s /proc/self/fd/0 /dev/stdin
+[ -e /dev/stdout ] || ln -s /proc/self/fd/1 /dev/stdout
+[ -e /dev/stderr ] || ln -s /proc/self/fd/2 /dev/stderr
+hostname vm
+# On arm64 the machine doesn't read its hardware clock. systemd uses this setting by itself.
+for word in $(cat /proc/cmdline); do
+    case $word in systemd.clock_usec=*) now=${word#*=}; date -s "@${now%000000}" >/dev/null ;; esac
+done
+exec /bin/sh /usr/lib/systemd-build/agent

@@ -3,18 +3,22 @@ namespace systemd_build.docker
 
 /// `run_args` are extra arguments for `docker run`.
 pub layer Docker(run_args: view Vec<str>): systemd_build.job.Sandbox needs { std.sys.Process, std.sys.Stdio } {
-    fn refuses(image: Option<systemd_build.job.Image>) -> Option<str> {
-        if image is .Some(_) { .None } else { .Some("this job has no image: start it as build@") }
-    }
+    fn place() -> systemd_build.job.Place { .Docker }
 
     fn build_image(image: systemd_build.job.Image, checkout: systemd_build.job.Checkout, id_file: str) fails { systemd_build.Failed } {
         build_image_to(image.name(), checkout, id_file)?
     }
 
-    fn open(spec: systemd_build.spec.Spec, job: str, image: Option<systemd_build.job.Image>, checkout: systemd_build.job.Checkout, clones: Vec<str>) -> systemd_build.job.Room fails { systemd_build.Failed } {
-        let .Some(wanted) = image else { fail systemd_build.Failed { msg: "this job has no image" } }
-        let id = start_container(run_args, spec, job, prepare_image(wanted, checkout)?, checkout.work, clones)?
-        systemd_build.job.Room { id, root: WORKSPACE }
+    fn build_disk(_spec: systemd_build.spec.Spec, _image: Option<systemd_build.job.Image>, _checkout: systemd_build.job.Checkout, _dir: str) fails { systemd_build.Failed } {
+        fail systemd_build.Failed { msg: "virtual machines only run in build-vm@" }
+    }
+
+    fn delete_disk(_dir: str) {}
+
+    fn open(spec: systemd_build.spec.Spec, job: systemd_build.job.Job, checkout: systemd_build.job.Checkout, clones: Vec<str>) -> systemd_build.job.Room fails { systemd_build.Failed } {
+        let .Some(wanted) = job.image else { fail systemd_build.Failed { msg: "this job has no image" } }
+        let id = start_container(run_args, spec, job.name, prepare_image(wanted, checkout)?, checkout.work, clones)?
+        systemd_build.job.Room { id, root: WORKSPACE, vm: false }
     }
 
     fn exec(room: systemd_build.job.Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
@@ -30,5 +34,5 @@ pub layer Docker(run_args: view Vec<str>): systemd_build.job.Sandbox needs { std
         systemd_build.process.exec(["docker", "cp", "--quiet", "--follow-link", "${room.id}:$from", to.clone()], "")?
     }
 
-    fn close(spec: systemd_build.spec.Spec, job: str) { remove_containers(spec, job) }
+    fn close(spec: systemd_build.spec.Spec, job: systemd_build.job.Job, _checkout: systemd_build.job.Checkout) { remove_containers(spec, job.name) }
 }

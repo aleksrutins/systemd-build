@@ -1,0 +1,82 @@
+namespace systemd_build.vm
+
+// The other side is the agent, `vm/guest/agent`, which describes how they talk.
+
+/// Runs `script` in the machine of `dir`, passes on what it prints, and answers its exit status.
+priv fn ask(dir: str, script: str) -> str needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { systemd_build.Failed } {
+    ask_with(dir, script, [])?
+}
+
+/// Like `ask`. `transfer` is a command on this side that moves data while the script runs.
+priv fn ask_with(dir: str, script: str, transfer: Vec<str>) -> str needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { systemd_build.Failed } {
+    check_runs(dir)?
+    try {
+        let id = std.sys.Fs.read_text("/proc/sys/kernel/random/uuid")?.trim()
+        // Opened first, so that it ends when the machine does.
+        let output = std.sys.Fs.open("$dir/control.out", .Read)?
+        defer std.sys.Fs.close_quiet(move output)
+        let input = std.sys.Fs.open("$dir/control.in", .WriteOnly)?
+        defer std.sys.Fs.close_quiet(move input)
+        std.sys.Fs.write_all(input, std.bytes.of_str("$id ${script.len()}\n$script"))?
+        if !transfer.is_empty() {
+            // What is left of the data would be in the way of anything else.
+            errdefer stop(dir)
+            systemd_build.process.exec(transfer, "")?
+        }
+        let replies = Replies.of(id)
+        let chunk = std.bytes.Bytes.new()
+        let open_line = false
+        loop {
+            chunk.clear()
+            if std.sys.Fs.read_some(output, mut chunk)? == 0 { fail systemd_build.Failed { msg: GONE } }
+            let status = replies.add(chunk)
+            std.sys.Stdio.write_out(replies.out)?
+            if replies.out.len() > 0 { open_line = replies.out.view_of()[replies.out.len() - 1] != '\n' }
+            if status is .Some(s) {
+                // Or what we log next would be part of that line, and not an event.
+                if open_line { std.sys.Stdio.write_out(std.bytes.of_str("\n"))? }
+                return s
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail systemd_build.Failed { msg: "lost contact with the virtual machine: $kind" },
+        std.Malformed { .. } => fail systemd_build.Failed { msg: "can't read a random ID" },
+        systemd_build.Failed { msg } => fail systemd_build.Failed { msg },
+    }
+}
+
+/// Tells what a script printed from the line that says it has ended.
+pub struct Replies {
+    /// What that line starts with.
+    mark: str,
+    /// What could be the start of it.
+    rest: std.bytes.Bytes,
+    /// What the script printed, out of the last piece added.
+    out: std.bytes.Bytes,
+}
+
+pub fn Replies.of(id: str) -> Replies { Replies { mark: "\u{1E}$id ", rest: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() } }
+
+/// Takes the next piece of output. Answers the script's exit status once it has ended.
+pub fn Replies.add(mut r: Replies, chunk: [u8]) -> Option<str> {
+    r.out.clear()
+    let mark = std.bytes.of_str(r.mark)
+    for b in chunk {
+        // A new line starts only where the last one broke off, as the mark has its first byte just once.
+        if r.rest.len() > 0 && r.rest.len() < mark.len() && b != mark[r.rest.len()] {
+            r.out.push_bytes(r.rest)
+            r.rest.clear()
+        }
+        if r.rest.len() == 0 && b != mark[0] {
+            r.out.push_byte(b)
+            continue
+        }
+        if r.rest.len() >= mark.len() && b == '\n' {
+            let status = std.text.from_utf8_lossy(r.rest.view_of()[mark.len()..r.rest.len()])
+            r.rest.clear()
+            return .Some(status)
+        }
+        r.rest.push_byte(b)
+    }
+    .None
+}

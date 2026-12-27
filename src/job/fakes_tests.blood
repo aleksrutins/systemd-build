@@ -32,11 +32,16 @@ priv layer FakeGit(move text: str, move commits: Vec<str>, taken: view std.sync.
 
 priv fn fake_file(text: str) -> Option<File> { if text.is_empty() { .None } else { .Some(File { name: "build.yml", text: text.clone() }) } }
 
-/// Takes jobs without an image. The command `false` fails, and only the file `made` can be copied.
-priv layer FakeSandbox: Sandbox needs { Notes } {
-    fn refuses(image: Option<Image>) -> Option<str> { if image is .Some(_) { .Some("wrong unit") } else { .None } }
+/// Notes only what is special to virtual machines when it opens a room. The command `false` fails, and only the file `made` can be copied.
+priv layer FakeSandbox(where: Place): Sandbox needs { Notes } {
+    fn place() -> Place { where }
     fn build_image(image: Image, _checkout: Checkout, id_file: str) { Notes.note("build image: ${image.name()} to $id_file") }
-    fn open(_spec: systemd_build.spec.Spec, _job: str, _image: Option<Image>, checkout: Checkout, _clones: Vec<str>) -> Room { Room { id: "", root: checkout.work.clone() } }
+    fn build_disk(_spec: systemd_build.spec.Spec, image: Option<Image>, _checkout: Checkout, dir: str) { Notes.note("build disk: ${if image is .Some(i) { i.name() } else { "this machine" }} in $dir") }
+    fn delete_disk(dir: str) { Notes.note("delete disk: $dir") }
+    fn open(_spec: systemd_build.spec.Spec, job: Job, checkout: Checkout, _clones: Vec<str>) -> Room {
+        if job.vm { Notes.note("start machine: ${job.disk ?? "own disk"}") }
+        Room { id: "", root: checkout.work.clone(), vm: job.vm }
+    }
     fn exec(_room: Room, shell: str, dir: str, command: str) fails { systemd_build.Failed } {
         if command == "false" { fail systemd_build.Failed { msg: "it failed" } }
         Notes.note("exec: $shell $dir $command")
@@ -45,7 +50,7 @@ priv layer FakeSandbox: Sandbox needs { Notes } {
     fn copy_out(_room: Room, from: str, _to: str) fails { systemd_build.Failed } {
         if !from.ends_with("/made") { fail systemd_build.Failed { msg: "no such file" } }
     }
-    fn close(_spec: systemd_build.spec.Spec, job: str) { Notes.note(if job.is_empty() { "close" } else { "close: $job" }) }
+    fn close(_spec: systemd_build.spec.Spec, job: Job, _checkout: Checkout) { Notes.note(if job.name.is_empty() { "close" } else { "close: ${job.name}" }) }
 }
 
 priv layer FakeArtifacts: Artifacts needs { Notes } {
@@ -58,13 +63,13 @@ priv layer FakeArtifacts: Artifacts needs { Notes } {
 }
 
 priv layer FakeUnits: Units needs { Notes } {
-    fn start(spec: systemd_build.spec.Spec, docker: bool, wait: bool) { Notes.note("start: ${spec.text()} $docker $wait") }
+    fn start(spec: systemd_build.spec.Spec, place: Place, wait: bool) { Notes.note("start: ${spec.text()} ${place.unit()} $wait") }
 }
 
 /// Runs no job. Those whose name starts with `bad` fail.
 priv layer FakeRunner: Runner needs { Notes } {
-    fn run(_spec: systemd_build.spec.Spec, id: str, work: str, name: str, docker: bool) -> bool {
-        Notes.note("run: $name of $id in $work $docker")
+    fn run(_spec: systemd_build.spec.Spec, id: str, work: str, name: str, place: Place) -> bool {
+        Notes.note("run: $name of $id in $work ${place.unit()}")
         !name.starts_with("bad")
     }
 }

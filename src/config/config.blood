@@ -8,6 +8,8 @@ pub struct Config {
     pub repos: str,
     /// Extra `docker run` arguments, such as volumes.
     pub docker_run_args: Vec<str>,
+    /// Extra QEMU arguments for virtual machines, such as more memory.
+    pub qemu_args: Vec<str>,
 }
 
 pub fn load(path: str) -> Config needs { std.sys.Fs } fails { systemd_build.Failed } {
@@ -16,7 +18,7 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { systemd_build.Fail
         std.Malformed { .. } => fail systemd_build.Failed { msg: "$path is not UTF-8" },
     }
     let doc = systemd_build.document.parse(text)?
-    let root = systemd_build.document.root_map(doc, path, ["repos", "docker_run_args"])?
+    let root = systemd_build.document.root_map(doc, path, ["repos", "docker_run_args", "qemu_args"])?
     let .Some(repos) = systemd_build.document.opt_str(doc, root, "repos")? else { fail systemd_build.Failed { msg: "$path needs `repos`" } }
-    Config { repos, docker_run_args: systemd_build.document.strings(doc, root, "docker_run_args")? }
+    Config { repos, docker_run_args: systemd_build.document.strings(doc, root, "docker_run_args")?, qemu_args: systemd_build.document.strings(doc, root, "qemu_args")? }
 }

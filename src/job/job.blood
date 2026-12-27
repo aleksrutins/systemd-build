@@ -29,8 +29,31 @@ pub struct Job {
     pub artifacts: Vec<str>,
     /// Names of the jobs that have to succeed before this one starts.
     pub depends: Vec<str>,
-    /// For a job that only builds its image, for others to use: the file for the image's ID.
-    pub image_id: Option<str>,
+    /// Runs in a virtual machine, which is made from `image`, or is a copy of this machine if there is none.
+    pub vm: bool,
+    /// The directory where another job of this build puts the disk of that machine. If `.None`, a job
+    /// with `vm` makes its own.
+    pub disk: Option<str>,
+    /// For a job that only makes something for others to use.
+    pub output: Option<Output>,
+}
+
+pub enum Output {
+    /// The job's image; its ID goes into `id_file`.
+    Image { id_file: str },
+    /// The disk of a virtual machine, in the directory `dir`.
+    Disk { dir: str },
+}
+
+/// The kinds of units that run builds, by what the build can use.
+@derive(Copy, Eq)
+pub enum Place {
+    /// `build@`: neither Docker nor virtual machines.
+    Host,
+    /// `build-docker@`: Docker, which amounts to root.
+    Docker,
+    /// `build-vm@`: virtual machines, and Docker.
+    Vm,
 }
 
 /// What a build file asks for.
@@ -41,10 +64,26 @@ pub enum Plan {
     Parallel { jobs: Vec<Job> },
 }
 
-/// The image that decides which unit runs the plan. The jobs of one plan all have one, or none has.
-pub fn Plan.image(plan: Plan) -> Option<Image> {
-    match plan { .Single { job } => job.image.clone(), .Parallel { jobs } => jobs[0].image.clone() }
+/// Which unit runs the plan. That is one unit for all of its jobs.
+pub fn Plan.place(plan: Plan) -> Place {
+    match plan {
+        .Single { job } => job.place(),
+        .Parallel { jobs } => {
+            let place: Place = .Host
+            for job in jobs {
+                if job.place() == .Vm { return .Vm }
+                if job.place() == .Docker { place = .Docker }
+            }
+            place
+        },
+    }
 }
+
+/// What the job needs, by itself.
+pub fn Job.place(job: Job) -> Place { if job.vm { .Vm } else if job.image.is_some() { .Docker } else { .Host } }
+
+/// The template of the unit.
+pub fn Place.unit(place: Place) -> str { match place { .Host => "build@.service", .Docker => "build-docker@.service", .Vm => "build-vm@.service" } }
 
 /// The image as the build file gives it.
 pub fn Image.name(image: Image) -> str {

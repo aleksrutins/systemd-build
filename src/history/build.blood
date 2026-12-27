@@ -35,6 +35,8 @@ pub struct Build {
     pub unit: str,
     pub boot: str,
     pub image: str,
+    /// Runs in a virtual machine; of a parallel build, only its jobs say so.
+    pub vm: bool,
     pub commit: str,
     pub subject: str,
     pub state: State,

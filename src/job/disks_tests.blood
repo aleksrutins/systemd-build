@@ -1,0 +1,66 @@
+namespace systemd_build.job
+
+/// Each job of the build file `text` as `name: what it makes or starts from < what it depends on`.
+priv fn machines(text: str) -> Vec<str> fails { systemd_build.Failed } {
+    let .Parallel { jobs } = parse(text)? else { fail systemd_build.Failed { msg: "not parallel" } }
+    let out: Vec<str> = []
+    for job in share_images(share_disks(jobs, "/w"), "/w") {
+        let image = match job.image {
+            .None => "none",
+            .Some(.Named { name }) => name.clone(),
+            .Some(.Build { context }) => "build $context",
+            .Some(.Built { id_file, .. }) => "from $id_file",
+        }
+        let disk = match job.output {
+            .Some(.Disk { dir }) => "makes $dir of $image",
+            .Some(.Image { id_file }) => "makes $id_file",
+            .None => if job.disk is .Some(dir) { "starts $dir" } else { image },
+        }
+        out.push("${job.name}: $disk < ${std.text.join(job.depends, ", ")}")
+    }
+    out
+}
+
+test "makes the disk of each machine once, before the jobs that need it" {
+    let expected: Vec<str> = [
+        "vm/host: makes /w.vm%2Fhost of none < ", "a: starts /w.vm%2Fhost < vm/host", "b: starts /w.vm%2Fhost < vm/host, a",
+        "vm/node-alpine: makes /w.vm%2Fnode-alpine of node:alpine < ", "c: starts /w.vm%2Fnode-alpine < vm/node-alpine", "d: node:alpine < ",
+    ]
+    assert machines("jobs:\n  - {name: a, runs-on: vm}\n  - {name: b, runs-on: vm, depends: [a]}\n  - {name: c, runs-on: vm, image: node:alpine}\n  - {name: d, image: node:alpine}")? == expected
+}
+
+test "builds an image once for containers and machines" {
+    let expected: Vec<str> = [
+        "image/ci: makes /w.image%2Fci < ", "vm/ci: makes /w.vm%2Fci of from /w.image%2Fci < image/ci", "a: starts /w.vm%2Fci < vm/ci",
+        "b: starts /w.vm%2Fci < vm/ci", "c: from /w.image%2Fci < image/ci",
+    ]
+    assert machines("jobs:\n  - {name: a, runs-on: vm, image: {build: ./ci}}\n  - {name: b, runs-on: vm, image: {build: ci}}\n  - {name: c, image: {build: ci/}}")? == expected
+    // Only machines: the job that makes the disk builds the image too.
+    assert machines("jobs: [{name: a, runs-on: vm, image: {build: ./ci}}]")?[0] == "vm/ci: makes /w.vm%2Fci of build ./ci < "
+}
+
+test "shares no disk that can differ between jobs" {
+    let text = "jobs:\n  - {name: a, runs-on: vm, image: {build: ../dep/ci}, sources: [https://h/dep.git]}\n  - {name: b, runs-on: vm, image: {build: ../dep/ci}}"
+    let jobs = machines(text)?
+    assert jobs.len() == 4 && jobs[1].contains("starts") && jobs[3].contains("starts")
+    let .Parallel { jobs: listed } = parse(text)? else { fail systemd_build.Failed { msg: "not parallel" } }
+    let all = share_disks(listed, "/w")
+    assert all[0].name != all[2].name && all[0].sources == ["https://h/dep.git"] && all[2].sources.is_empty()
+    for job in all { assert is_job_name(job.name) }
+}
+
+test "deletes the disks at the end of a build, also of one that failed" {
+    let lines = built_in(.Vm, "jobs:\n  - {name: bad, runs-on: vm}\n  - {name: b, runs-on: vm, image: x}", ["c1", "c2"])
+    let deleted: Vec<str> = []
+    for line in lines { if line.starts_with("delete disk: ") { deleted.push(line.clone()) } }
+    let both: Vec<str> = ["delete disk: /w.vm%2Fhost", "delete disk: /w.vm%2Fx", "delete disk: /w.vm%2Fhost", "delete disk: /w.vm%2Fx"]
+    assert deleted == both && lines.contains("run: vm/host of i-0 in /w build-vm@.service") && lines[lines.len() - 1] == "failed: the job bad failed"
+}
+
+test "makes the disk in its own job, and only starts it in the others" {
+    let text = "jobs:\n  - {name: a, runs-on: vm, steps: [{name: s, commands: [x]}]}"
+    let made: Vec<str> = ["==> preparing the workspace", "==> virtual machine from this machine", "build disk: this machine in /w.vm%2Fhost", "==> finished"]
+    assert job_built(text, "vm/host") == made
+    let used: Vec<str> = ["==> preparing the workspace", "==> virtual machine from this machine", "start machine: /w.vm%2Fhost", "==> step s", "$$ x", "exec: sh /copy x", "close: a", "==> finished"]
+    assert job_built(text, "a") == used
+}

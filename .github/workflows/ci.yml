@@ -22,7 +22,7 @@ jobs:
           - { runner: ubuntu-24.04, arch: amd64, prefix: /usr/local }
           - { runner: ubuntu-24.04-arm, arch: arm64, prefix: /usr }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       BLOOD_VERSION: 0.0.23
       BLOOD_CPU: generic
@@ -44,9 +44,12 @@ jobs:
         run: |
           name=systemd-build-$VERSION-linux-$ARCH
           mkdir -p "dist/$name"
-          cp -r systemd-build install.sh systemd-build.yml README.md systemd assets "dist/$name"
+          cp -r systemd-build install.sh systemd-build.yml README.md systemd assets vm "dist/$name"
           tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" "$name"
           echo "ARCHIVE=dist/$name" >> "$GITHUB_ENV"
+      - name: Install QEMU
+        # The arm64 runners have no KVM, so the end-to-end test emulates its virtual machines there.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ${{ matrix.arch == 'amd64' && 'qemu-system-x86' || 'qemu-system-arm' }}
       - name: End-to-end test
         env:
           PREFIX: ${{ matrix.prefix }}

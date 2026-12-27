@@ -10,7 +10,7 @@ pub fn post_receive(updates: str, repo: Option<str>, branch: Option<str>) needs 
         if branch is .Some(only) && only != pushed { continue }
         if words[1].replace("0", "").is_empty() { continue } // the branch was deleted
         if load("", words[1])? is .Some(plan) {
-            Units.start(systemd_build.spec.parse("$name:$pushed")?, plan.image() is .Some(_), false)?
+            Units.start(systemd_build.spec.parse("$name:$pushed")?, plan.place(), false)?
         }
     }
 }

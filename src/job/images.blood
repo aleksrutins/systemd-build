@@ -23,20 +23,20 @@ priv fn share_images(jobs: Vec<Job>, work: str) -> Vec<Job> {
             continue
         }
         if !built.contains(context) {
-            let name = image_job_name(context, names)
+            let name = image_job_name("image", context, names)
             names.push(name.clone())
             built.push(context.clone())
             builders.push(name.clone())
             out.push(Job {
                 name: name.clone(), image: job.image.clone(), sources: [], steps: [], artifacts: [], depends: [],
-                image_id: .Some(id_file(work, name)),
+                vm: false, disk: .None, output: .Some(.Image { id_file: output_path(work, name) }),
             })
         }
         let builder = ""
         for i in 0..built.len() { if built[i] == context { builder = builders[i].clone() } }
         let depends: Vec<str> = [builder.clone()]
         for need in job.depends { depends.push(need.clone()) }
-        out.push(Job { image: .Some(.Built { context: job_context(job), id_file: id_file(work, builder) }), depends, ..job.clone() })
+        out.push(Job { image: .Some(.Built { context: job_context(job), id_file: output_path(work, builder) }), depends, ..job.clone() })
     }
     out
 }
@@ -52,6 +52,8 @@ priv fn job_context(job: Job) -> str { if job.image is .Some(.Build { context })
 /// What `job` builds its image from, written the same way for the same place; `.None` if it builds
 /// none, or if that can differ between jobs: a path with `..` can lead to one of the job's `sources`.
 priv fn shared_context(job: Job) -> Option<str> {
+    // The image of a machine is only for the job that makes its disk.
+    if job.disk is .Some(_) { return .None }
     let .Some(.Build { context }) = job.image else { return .None }
     if context.contains("://") { return .Some(context.clone()) }
     let parts: Vec<str> = []
@@ -63,8 +65,8 @@ priv fn shared_context(job: Job) -> Option<str> {
     .Some(if context.starts_with("/") { "/$path" } else { path })
 }
 
-/// A name for the job that builds `context`, such as `image/ci`, that isn't in `taken`.
-priv fn image_job_name(context: str, taken: Vec<str>) -> str {
+/// A name for the job that builds `context`, such as `image/ci` if `kind` is `image`, that isn't in `taken`.
+priv fn image_job_name(kind: str, context: str, taken: Vec<str>) -> str {
     let from = context.clone()
     if (try context.find("://")) is .Ok(scheme) {
         // REPOSITORY:/DIRECTORY
@@ -73,9 +75,9 @@ priv fn image_job_name(context: str, taken: Vec<str>) -> str {
         let repo = context[0..colon].clone()
         from = "${systemd_build.url.clone_dir(repo)}/$dir"
     }
-    let name = "image"
+    let name = kind.clone()
     for part in from.split("/") {
-        if part.is_empty() { continue }
+        if part.is_empty() || part == "." || part == ".." { continue }
         name.push("/")
         for b in std.bytes.of_str(part) { name.push(if is_name_byte(b) { std.text.from_utf8_lossy([b]) } else { "-" }) }
     }
@@ -88,5 +90,5 @@ priv fn image_job_name(context: str, taken: Vec<str>) -> str {
     free
 }
 
-/// Where the image job `name` notes the ID of its image, for the jobs that use it.
-priv fn id_file(work: str, name: str) -> str { "$work.${systemd_build.url.encode(name)}" }
+/// Where the image job `name` leaves the ID of its image, or its disk, for the jobs that use it.
+priv fn output_path(work: str, name: str) -> str { "$work.${systemd_build.url.encode(name)}" }

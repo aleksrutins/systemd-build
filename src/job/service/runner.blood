@@ -3,6 +3,6 @@ namespace systemd_build.job
 /// Runs the jobs of a parallel build, each in a process of its own that ends up in `build_job`.
 pub shareable service Runner {
     /// Runs the job `name` of build `id` to its end; answers whether it succeeded. `work` is the
-    /// build's fresh checkout, which the job copies. With `docker`, jobs have an image.
-    fn run(spec: systemd_build.spec.Spec, id: str, work: str, name: str, docker: bool) -> bool;
+    /// build's fresh checkout, which the job copies. `place` is where the build runs.
+    fn run(spec: systemd_build.spec.Spec, id: str, work: str, name: str, place: Place) -> bool;
 }

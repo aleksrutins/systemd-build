@@ -1,0 +1,33 @@
+namespace systemd_build.vm
+
+test "tells output from the line that ends it, however it arrives" {
+    let text = "a\u{1E}\u{1E}i\u{1E}id-2 0\nb\n\u{1E}id-1 37\n"
+    for size in [1u64, 2, 3, 100] {
+        let replies = Replies.of("id-1")
+        let bytes = std.bytes.of_str(text)
+        let out = std.bytes.Bytes.new()
+        let status: Option<str> = .None
+        let at: u64 = 0
+        while at < bytes.len() {
+            let to = std.num.min(at + size, bytes.len())
+            if replies.add(bytes[at..to]) is .Some(s) { status = .Some(s) }
+            out.push_bytes(replies.out)
+            at = to
+        }
+        assert status == Option.Some("37") && out.to_str()? == "a\u{1E}\u{1E}i\u{1E}id-2 0\nb\n"
+    }
+}
+
+test "quotes what goes into a script" {
+    assert quoted("it's") == "'it'\\''s'"
+    assert command_script("sh", "/w/a b", "echo $$x") == "PATH=$$1; export PATH; cd '/w/a b' && exec 'sh' -c 'echo $$x' 4<&- 5<&-"
+}
+
+test "starts QEMU for each architecture" {
+    let x86 = machine_args("x86_64", 12, "5", "/m", "/d", "raw", false)?
+    assert x86[0] == "qemu-system-x86_64" && x86.contains("4") && x86.contains("file=/d/disk.raw,format=raw,if=none,id=root,snapshot=on") && !x86.contains("-initrd")
+    let arm = machine_args("aarch64", 2, "5", "/m", "/d", "qcow2", true)?
+    assert arm.contains("virt,gic-version=host") && arm.contains("2") && arm[arm.len() - 1] == "/d/initrd"
+    let refused = try machine_args("riscv64", 1, "5", "/m", "/d", "raw", false)
+    assert refused is .Err(e) && e.msg == "there are no virtual machines for riscv64"
+}

@@ -1,0 +1,49 @@
+namespace systemd_build.vm
+
+/// `text` as one word in a shell script.
+priv fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// Runs a step's command, which gets none of the agent's own descriptors and PATH.
+priv fn command_script(shell: str, dir: str, command: str) -> str {
+    "PATH=$$1; export PATH; cd ${quoted(dir)} && exec ${quoted(shell)} -c ${quoted(command)} 4<&- 5<&-"
+}
+
+/// Puts `size` bytes of data into the file `to`. All of them are taken, even if that fails, or they would be in the way later.
+priv fn receive_script(size: str, to: str, executable: bool) -> str {
+    let dir = quoted(std.path.parent(to) ?? "/")
+    let mode = if executable { "chmod +x ${quoted(to)}" } else { ":" }
+    "head -c $size <&4 | { mkdir -p $dir && cat >${quoted(to)} && $mode; s=$$?; cat >/dev/null; exit $$s; }"
+}
+
+/// Sends the size of the file `from`, whether it is executable, and what is in it.
+priv fn send_script(from: str) -> str {
+    let file = quoted(from)
+    "[ -f $file ] || { echo missing >&4; exit 1; }; if [ -x $file ]; then x=x; else x=-; fi; echo $$(wc -c <$file) $$x >&4; cat $file >&4"
+}
+
+/// Copies the file `from` on this machine to the path `to` in the machine of `dir`.
+priv fn send_file(dir: str, from: str, to: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { systemd_build.Failed } {
+    let size = systemd_build.process.capture(["stat", "-L", "-c", "%s", from.clone()], "")?
+    let executable = try {
+        systemd_build.process.exec(["test", "-x", from.clone()], "")?
+        true
+    } catch { systemd_build.Failed { .. } => false }
+    let status = ask_with(dir, receive_script(size, to, executable), ["sh", "-c", "cat <\"$$1\" >\"$$2\"", "sh", from.clone(), "$dir/data.in"])?
+    if status != "0" { fail systemd_build.Failed { msg: "can't write $to in the virtual machine" } }
+}
+
+/// Copies the file `from` in the machine of `dir` to the path `to` on this one.
+priv fn fetch_file(dir: str, from: str, to: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { systemd_build.Failed } {
+    // It is short if the machine ends halfway.
+    let take = "exec 3<\"$$1\"; read -r size x <&3; [ \"$$size\" != missing ] || exit 0; head -c \"$$size\" <&3 >\"$$2\"; [ \"$$(wc -c <\"$$2\")\" = \"$$size\" ] || exit 1; if [ \"$$x\" = x ]; then chmod +x \"$$2\"; fi"
+    let status = ask_with(dir, send_script(from), ["sh", "-c", take, "sh", "$dir/data.out", to.clone()])?
+    if status != "0" { fail systemd_build.Failed { msg: "$from is not a file in the virtual machine" } }
+}
+
+/// Copies the directory `work` into the machine, as its workspace. There everything belongs to root, as whom steps run.
+priv fn send_workspace(dir: str, work: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { systemd_build.Failed } {
+    systemd_build.process.exec(["tar", "-cf", "$dir/workspace.tar", "-C", work.clone(), "."], "")?
+    send_file(dir, "$dir/workspace.tar", "$WORKSPACE.tar")?
+    systemd_build.process.remove("$dir/workspace.tar")
+    if ask(dir, "mkdir -p $WORKSPACE && tar -xf $WORKSPACE.tar -C $WORKSPACE -o && rm $WORKSPACE.tar")? != "0" { fail systemd_build.Failed { msg: "can't unpack the workspace in the virtual machine" } }
+}
