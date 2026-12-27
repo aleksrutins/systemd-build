@@ -3,6 +3,7 @@ namespace systemd_build.web
 priv fn asset(assets: str, name: str) -> Option<Reply> needs { std.sys.Fs } {
     let kind = match name {
         "style.css" => "text/css; charset=utf-8",
+        "theme.js" => "text/javascript; charset=utf-8",
         "app.js" => "text/javascript; charset=utf-8",
         "icon.svg" => "image/svg+xml",
         "red-hat-display.woff2" => "font/woff2",

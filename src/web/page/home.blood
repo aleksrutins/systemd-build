@@ -28,7 +28,7 @@ pub fn home_page(builds: Vec<systemd_build.history.Build>, shown: Vec<systemd_bu
         </p>
         """?
     } else { table(shown, counts, true)? }
-    page("", builds, .Some(""), true, html.strict"""
+    page("", builds, .Some(""), true, "", html.strict"""
     <main id="main" data-refresh>
         $row
         <h1 class="section">Latest builds</h1>

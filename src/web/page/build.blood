@@ -19,7 +19,7 @@ pub fn build_page(builds: Vec<systemd_build.history.Build>, b: systemd_build.his
     } else { html.Html.empty() }
     // `html.strict` refuses tags in a `noscript`. This is constant, so it is safe as it is.
     let button = html.Html.raw_trusted("<noscript><button>Filter</button></noscript>")
-    page(title(b), builds, .Some(b.spec.repo.clone()), live, html.strict"""
+    page(title(b), builds, .Some(b.spec.repo.clone()), live, state_class(b.state), html.strict"""
     <header class="${state_class(b.state)}" id="head" data-refresh>
         <a href="${project_url(b.spec.repo)}">All ${b.spec.repo} builds</a>
         <h1>${title(b)}</h1>

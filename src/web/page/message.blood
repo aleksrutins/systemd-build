@@ -1,7 +1,7 @@
 namespace systemd_build.web.page
 
 pub fn message_page(builds: Vec<systemd_build.history.Build>, name: str, text: str) -> html.Html fails { html.Error } {
-    page(name, builds, .None, false, html.strict"""
+    page(name, builds, .None, false, "", html.strict"""
     <main>
         <h1 class="section">$name</h1>
         <p>$text</p>

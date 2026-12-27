@@ -14,7 +14,7 @@ pub fn project_page(builds: Vec<systemd_build.history.Build>, repo: str, branche
         <p class="quiet">Older builds are in the journal: <code>journalctl SYSTEMD_BUILD=$repo:BRANCH</code></p>
         """?
     } else { html.Html.empty() }
-    page(repo, builds, .Some(repo.clone()), true, html.strict"""
+    page(repo, builds, .Some(repo.clone()), true, "", html.strict"""
     <header class="ok" id="head" data-refresh>
         <h1>$repo</h1>
         <p>$sub</p>

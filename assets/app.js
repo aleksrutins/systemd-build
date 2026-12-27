@@ -54,6 +54,7 @@ async function refresh() {
     if (focused) fresh.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus();
   }
   dress(document);
+  if (next.body.dataset.result) document.body.dataset.result = next.body.dataset.result;
   const live = "live" in next.body.dataset;
   if (follow?.checked && live) scrollTo(0, document.body.scrollHeight);
   if (!live) {

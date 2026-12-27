@@ -41,6 +41,16 @@ test "routes each address to its page" {
     }
 }
 
+test "tints only a build's own page by its result" {
+    let bad = sample("i-0", "app", "main")
+    bad.state = .Failed
+    let builds: Vec<systemd_build.history.Build> = [bad]
+    provide { Builds(builds), std.sys.Clock.Fixed, std.sys.MemFs() } {
+        assert answer("/builds/i-0", "").contains("data-result=\"failed\"")
+        assert !answer("/", "").contains("data-result") && !answer("/projects/app", "").contains("data-result")
+    }
+}
+
 test "says when there is no history to show" {
     provide { Broken, std.sys.Clock.Fixed, std.sys.MemFs() } {
         assert answer("/", "").starts_with("500 ") && answer("/", "").contains("no journal")

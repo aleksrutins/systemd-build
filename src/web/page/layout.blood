@@ -2,10 +2,13 @@
 namespace systemd_build.web.page
 
 /// A whole page. A `live` page refreshes the elements marked `data-refresh` while it is open.
-pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option<str>, live: bool, main: html.Html) -> html.Html fails { html.Error } {
+/// `result` is the state class of the one build the page is about, or `""`; it tints the page.
+pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option<str>, live: bool, result: str, main: html.Html) -> html.Html fails { html.Error } {
     let menu = nav(builds, current)?
     let head = if name.is_empty() { "systemd-build" } else { "$name – systemd-build" }
     let refresh = html.flag("data-live", live)
+    let tint = html.attr_if("data-result", result, !result.is_empty())
+    let switch = theme_switch()?
     html.strict"""
     <!doctype html>
     <html lang="en">
@@ -15,18 +18,22 @@ pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option
         <title>$head</title>
         <link rel="icon" href="/assets/icon.svg">
         <link rel="stylesheet" href="/assets/style.css">
+        <script src="/assets/theme.js"></script>
         <script src="/assets/app.js" defer></script>
     </head>
-    <body $refresh>
-        <details class="bar">
-            <summary>
-                <b>systemd-build</b>
-                <span>Projects</span>
-            </summary>
-            <nav aria-label="Projects" id="menu" data-refresh>
-                $menu
-            </nav>
-        </details>
+    <body $refresh$tint>
+        <div class="bar">
+            $switch
+            <details>
+                <summary>
+                    <b>systemd-build</b>
+                    <span>Projects</span>
+                </summary>
+                <nav aria-label="Projects" id="menu" data-refresh>
+                    $menu
+                </nav>
+            </details>
+        </div>
         <div class="shell">
             <div class="side">
                 <div>
@@ -34,6 +41,7 @@ pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option
                     <nav aria-label="Projects" id="side" data-refresh>
                         $menu
                     </nav>
+                    $switch
                 </div>
             </div>
             <div class="content">
@@ -43,6 +51,27 @@ pub fn page(name: str, builds: Vec<systemd_build.history.Build>, current: Option
     </body>
     </html>
 
+    """?
+}
+
+/// Changes between light and dark. The stylesheet shows only the half for the other theme.
+priv fn theme_switch() -> html.Html fails { html.Error } {
+    html.strict"""
+    <button type="button" class="theme">
+        <span class="to-dark">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 18 18">
+                <path d="M15.5 11.2A7 7 0 0 1 6.8 2.5a7 7 0 1 0 8.7 8.7z" class="line"/>
+            </svg>
+            <b>Dark mode</b>
+        </span>
+        <span class="to-light">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 18 18">
+                <circle cx="9" cy="9" r="3.4" class="line"/>
+                <path d="M9 .8v2M9 15.2v2M.8 9h2M15.2 9h2M3.2 3.2l1.4 1.4M13.4 13.4l1.4 1.4M3.2 14.8l1.4-1.4M13.4 4.6l1.4-1.4" class="line"/>
+            </svg>
+            <b>Light mode</b>
+        </span>
+    </button>
     """?
 }
 
