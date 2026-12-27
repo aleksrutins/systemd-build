@@ -1,13 +1,22 @@
 image:
   build: ./build-image
 steps:
-  - name: build
+  - name: fetch
     dir: systemd-build
     commands:
       - blood pkg fetch
+  - name: test
+    dir: systemd-build
+    commands:
       - blood test
+  - name: build/x64
+    dir: systemd-build
+    commands: 
       # Not tuned to one CPU, so the program runs on others too.
       - BLOOD_CPU=generic blood build --target x86_64-unknown-linux-gnu -o dist/amd64/systemd-build
+  - name: build/arm64
+    dir: systemd-build
+    commands:
       - BLOOD_CPU=generic blood build --target aarch64-unknown-linux-gnu -o dist/arm64/systemd-build
   # The same archives as .github/workflows/ci.yml makes. Artifact paths have no patterns, so only the
   # directory inside is named after the commit.
